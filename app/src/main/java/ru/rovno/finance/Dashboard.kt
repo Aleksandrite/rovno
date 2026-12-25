@@ -1,0 +1,196 @@
+package ru.rovno.finance
+
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import java.math.BigDecimal
+import java.time.YearMonth
+
+fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = null): LinearLayout = column().apply {
+    setPadding(16.dp, 18.dp, 16.dp, 12.dp)
+    val title = put(row())
+    if (mapOpen && page == Page.STATS) {
+        title.put(roundButton(R.drawable.ic_back,"К аналитике",{ go(Page.STATS) }),40.dp,40.dp)
+        title.put(figure("Карта расходов",20),0,wrap,1f,left=8)
+    } else title.put(label(page.title, 28, ink, true), 0, wrap, 1f)
+    if (withPeriod) {
+        title.put(segment(listOf("Месяц", "Год"), if (period.yearMode) 1 else 0) {
+            selectPeriod(period.copy(yearMode = it == 1))
+        }, 142.dp)
+        val picker = put(row(), top = 14)
+        val choices = if (period.yearMode) active?.distinctBy { it.year } else active
+        val index = choices?.indexOfFirst { if (period.yearMode) it.year == period.month.year else it == period.month }
+        fun arrow(direction: Int, res: Int, title: String) {
+            val next = if (index == null) period.shift(direction.toLong())
+                else choices?.getOrNull(index + direction)?.let { period.copy(month = it) }
+            val icon = roundButton(res, title, { if (next != null) selectPeriod(next) }, ink)
+            if (next == null) { icon.isEnabled = false; icon.alpha = 0.3f }
+            picker.put(icon, 40.dp, 40.dp)
+        }
+        arrow(-1, R.drawable.ic_back, "Назад")
+        val middle = picker.put(row().apply {
+            gravity = Gravity.CENTER
+            tap {
+                if (choices == null) periodSheet()
+                else {
+                    val options = choices.reversed().map { period.copy(month = it) }
+                    choose("Выбор периода", options.map { it.title },
+                        options.indexOfFirst { it.title == period.title }) { selectPeriod(options[it]) }
+                }
+            }
+        }, 0, 44.dp, 1f)
+        middle.put(label(period.title, 18, ink, true, Gravity.CENTER), wrap)
+        middle.put(icon(R.drawable.ic_down, muted, 18), 18.dp, 18.dp, left = 5)
+        arrow(1, R.drawable.ic_next, "Вперёд")
+    }
+}
+
+private fun MainActivity.periodSheet() {
+    val sheet = Sheet(this, "Выбор периода")
+    var year = period.month.year
+    val row = sheet.body.put(row(), top = 14)
+    val title = label(year.toString(), 22, ink, true, Gravity.CENTER)
+    fun shift(by: Int) {
+        year = (year + by).coerceIn(1000, 9999)
+        title.text = String.format(russian, "%d", year)
+    }
+    row.put(roundButton(R.drawable.ic_back, "Предыдущий год", { shift(-1) }), 40.dp, 40.dp)
+    row.put(title, 0, wrap, 1f)
+    row.put(roundButton(R.drawable.ic_next, "Следующий год", { shift(1) }), 40.dp, 40.dp)
+    if (period.yearMode) {
+        sheet.body.put(button("Выбрать год", true) {
+            sheet.close()
+            selectPeriod(period.copy(month = period.month.withYear(year)))
+        }, top = 20)
+    } else {
+        for (i in 0..3) {
+            val line = sheet.body.put(row(), top = 10)
+            for (j in 1..3) {
+                val m = i * 3 + j
+                line.put(button(months[m - 1], m == period.month.monthValue) {
+                    sheet.close()
+                    selectPeriod(Period(YearMonth.of(year, m)))
+                }.apply { textSize = 14f; pad(2, 8) }, 0, wrap, 1f, left = if (j == 1) 0 else 6)
+            }
+        }
+    }
+    sheet.body.put(button(if (period.yearMode) "Текущий год" else "Текущий месяц") {
+        sheet.close()
+        selectPeriod(Period(yearMode = period.yearMode))
+    }, top = 12)
+    sheet.show()
+}
+
+fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: String, card: Card? = null): View {
+    val look = when (card?.bank?.let(::bankLogo)) {
+        R.drawable.bank_tbank -> BalanceStyle.BLACK
+        R.drawable.bank_sber -> BalanceStyle.SILVER
+        else -> BalanceStyle.BLUE
+    }
+    return BalancePanel(this, look).apply {
+        pad(18, 17)
+        val top = put(row())
+        val silver = look == BalanceStyle.SILVER
+        val black = look == BalanceStyle.BLACK
+        if (silver) top.put(brandIcon(R.drawable.card_sber), 31.dp, 31.dp)
+        top.put(label(caption, 15, if (black || silver) ink else 0xffd0e2ff.toInt(), true),
+            0, wrap, 1f, left = if (silver) 10 else 0)
+        top.put(roundButton(R.drawable.ic_history, "История операций", { go(Page.HISTORY) },
+            ink, 0x20ffffff), 40.dp, 40.dp)
+        if (black) top.put(brandIcon(R.drawable.card_t), 33.dp, 33.dp, left = 10)
+        val value = put(row(), top = if (black || silver) 8 else 0)
+        value.put(figure(amount.rubles(), 35), 0, wrap, 1f)
+        if ((black || silver) && !card?.digits.isNullOrEmpty()) {
+            value.put(label("•• ${card!!.digits.takeLast(4)}", 15, ink, true).apply {
+                letterSpacing = 0.06f
+            }, wrap, left = 8)
+        }
+        divider(18)
+        val split = put(row(), top = 16)
+        fun metric(kind: Kind, subtotal: BigDecimal) {
+            val box = split.put(column(), 0, wrap, 1f)
+            val heading = box.put(row())
+            val incoming = kind == Kind.INCOME
+            val color = if (silver) ink else if (incoming) 0xff88ffcf.toInt() else 0xffffb5a9.toInt()
+            heading.put(icon(if (incoming) R.drawable.ic_in else R.drawable.ic_out,
+                color, 16, 24, tint(color, 35)), 24.dp, 24.dp)
+            heading.put(label(kind.title, 14, if (black || silver) ink else 0xffdeebff.toInt()), wrap, left = 7)
+            box.put(figure(subtotal.rubles(), 18), top = 5)
+        }
+        metric(Kind.INCOME, totals.income)
+        split.put(View(context).apply { setBackgroundColor(0x33ffffff) }, 1.dp, 40.dp)
+        split.put(View(context), 18.dp, 1.dp)
+        metric(Kind.EXPENSE, totals.expense)
+    }
+}
+
+fun MainActivity.home(report: Report): View = header(true).apply {
+    val pageContent = this
+    val caption = if (period.yearMode) "Баланс на конец года" else "Баланс на конец месяца"
+    put(balancePanel(report.selected, report.closing.balance, caption,
+        if (period.yearMode) null else preferences.defaultCard), top = 14)
+    for (kind in Kind.entries) {
+        val group = put(panel().apply { pad(9, 12) }, top = 14)
+        val section = group.put(row().apply { pad(5, 0) })
+        val fold = section.put(row().apply {
+            minimumHeight = 42.dp
+        }, 0, wrap, 1f)
+        fold.put(label(kind.title, 20, ink, true), wrap, left = 4)
+        val arrow = fold.put(icon(R.drawable.ic_down, muted, 20).apply {
+            rotation = if (kind in collapsed) -90f else 0f
+        }, 20.dp, 20.dp, left = 4)
+        section.put(roundButton(R.drawable.ic_add, "Добавить категорию • ${kind.title}",
+            { categoryEditor(kind) }), 40.dp, 40.dp)
+        val grid = group.put(column())
+        grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
+        fold.tap {
+            // Keep the header under the finger when the last rows disappear.
+            (pageContent.parent as? android.widget.ScrollView)?.let {
+                pageContent.minimumHeight = it.height + it.scrollY
+            }
+            if (!collapsed.add(kind)) collapsed.remove(kind)
+            grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
+            arrow.rotation = if (kind in collapsed) -90f else 0f
+        }
+
+        val categories = report.categories.filter { it.kind == kind && !it.archived }
+        val count = if (resources.configuration.screenWidthDp < 350 || resources.configuration.fontScale > 1.18f) 3 else 4
+        if (categories.isEmpty()) {
+            grid.put(button("Новая категория") { categoryEditor(kind) }, top = 12)
+        }
+        categories.chunked(count).forEach { line ->
+            val cells = grid.put(row().apply { gravity = Gravity.TOP }, top = 8)
+            for (index in 0 until count) {
+                val cat = line.getOrNull(index)
+                if (cat == null) {
+                    cells.put(View(context), 0, 1, 1f)
+                    continue
+                }
+                val value = report.amounts[cat.id] ?: BigDecimal.ZERO
+                val plan = report.plans[cat.id] ?: BigDecimal.ZERO
+                val planLabel = plan.takeIf { it.signum() > 0 }?.rubles()
+                val color = when {
+                    value.signum() == 0 -> muted
+                    plan.signum() == 0 -> kind.color
+                    kind == Kind.EXPENSE -> if (value > plan) coral else green
+                    else -> if (value >= plan) green else blue
+                }
+                val cell = cells.put(column().apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    pad(2, 6)
+                    contentDescription = "${cat.name}, ${value.rubles()}" +
+                        (planLabel?.let { ", ${kind.planLabel} — $it" } ?: "")
+                    tap { entryEditor(cat) }
+                    setOnLongClickListener { categoryMenu(cat, report.monthlyPlans[cat.id] ?: BigDecimal.ZERO); true }
+                }, 0, wrap, 1f)
+                cell.put(label(cat.name, 13, ink, true, Gravity.CENTER).single())
+                val diameter = if (resources.configuration.screenWidthDp >= 380) 60 else 54
+                cell.put(emoji(cat, diameter).apply {
+                    background = PlanRing(value, plan, color)
+                }, diameter.dp, diameter.dp, top = 8)
+                cell.put(figure(value.rubles(), 13, color, Gravity.CENTER), top = 7)
+                if (planLabel != null) cell.put(figure(planLabel, 12, muted, Gravity.CENTER), top = 3)
+            }
+        }
+    }
+}

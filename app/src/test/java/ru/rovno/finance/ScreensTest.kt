@@ -1,0 +1,1390 @@
+package ru.rovno.finance
+
+import android.app.Dialog
+import android.Manifest.permission.ACCESS_COARSE_LOCATION
+import android.Manifest.permission.ACCESS_FINE_LOCATION
+import android.location.Location
+import android.location.LocationManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.TextView
+import android.widget.ScrollView
+import android.net.Uri
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import java.io.File
+import java.time.Duration
+import java.time.LocalDateTime
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
+class ScreensTest {
+    private val ui get() = shadowOf(Looper.getMainLooper())
+    private val dialog: Dialog get() = ShadowDialog.getShownDialogs().last { it.isShowing }
+    private val dialogRoot: View get() = dialog.findViewById(android.R.id.content)
+    private fun dialogRootOrNull(): Dialog? = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }
+    private fun View.all(): Sequence<View> = sequence {
+        yield(this@all)
+        if (this@all is ViewGroup) for (i in 0 until childCount) yieldAll(getChildAt(i).all())
+    }
+    private fun View.find(text: String): View? = all().firstOrNull {
+        (it is TextView && it.text.toString() == text) || it.contentDescription == text
+    }
+    private fun View.click(text: String) {
+        var v = checkNotNull(find(text)) { "No '$text'" }
+        while (!v.isClickable) v = v.parent as View
+        assertTrue(v.performClick())
+        ui.idle()
+    }
+
+    private fun await(attempts: Int = 300, condition: () -> Boolean) {
+        repeat(attempts) {
+            ui.idle()
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        fail("UI timeout")
+    }
+
+    private fun capture(view: View, name: String) {
+        ui.idle()
+        val w = 393.dp
+        val h = 812.dp
+        val mode = if (dialogRootOrNull() != null) View.MeasureSpec.AT_MOST else View.MeasureSpec.EXACTLY
+        view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, mode))
+        val height = view.measuredHeight
+        view.layout(0, 0, w, height)
+        val image = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(image))
+        val file = File("build/screens/$name.png")
+        file.parentFile!!.mkdirs()
+        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }
+
+    @Test fun calculatorTransfersOnlyOnDone() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        val form = dialogRoot
+        val amount = form.all().filterIsInstance<EditText>().first()
+        amount.requestFocus()
+        amount.setText("1000")
+        fun keys(value: String) = value.forEach { dialogRoot.click("Клавиша $it") }
+        form.click("Калькулятор")
+        keys("÷0")
+        dialogRoot.click("Готово")
+        assertNotNull(dialogRoot.find("На ноль делить нельзя"))
+        dialogRoot.click("Стереть символ")
+        keys("4=")
+        assertNotNull(dialogRoot.find("= 250 ₽"))
+        dialogRoot.click("Закрыть")
+        assertEquals("1 000", amount.value)
+        form.click("Калькулятор")
+        keys("+25×2")
+        assertNotNull(dialogRoot.find("= 1 050 ₽"))
+        capture(dialogRoot, "calculator")
+        dialogRoot.click("Готово")
+        assertEquals("1 050", amount.value)
+        assertEquals(amount.length(), amount.selectionStart)
+        capture(form, "calculated-amount")
+        form.click("Добавить расход")
+        await { root.find("1 050 ₽") != null && dialogRootOrNull() == null }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun liveGroupingKeepsDecimalsAndCaret() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Зарплата") != null }
+        root.click("Зарплата")
+        val amount = dialogRoot.all().filterIsInstance<EditText>().first()
+        amount.requestFocus()
+        fun type(value: String) {
+            amount.text.replace(amount.selectionStart, amount.selectionEnd, value)
+        }
+        for (c in "10000000000") {
+            type(c.toString())
+            assertEquals(amount.length(), amount.selectionStart)
+        }
+        assertEquals("10 000 000 000", amount.value)
+        capture(dialogRoot, "amount")
+        type(",")
+        assertEquals("10 000 000 000,", amount.value)
+        type("1234567890123456789000")
+        assertEquals("10 000 000 000,1234567890123456789000", amount.value)
+        amount.selectAll()
+        type("1234567.8900")
+        assertEquals("1 234 567.8900", amount.value)
+        amount.setSelection(4)
+        type("1")
+        assertEquals("12 314 567.8900", amount.value)
+        assertEquals(5, amount.selectionStart)
+        amount.setSelection(3)
+        amount.text.delete(2, 3) // Backspace immediately after a space
+        assertEquals("1 314 567.8900", amount.value)
+        assertEquals(1, amount.selectionStart)
+        amount.text.delete(1, 2) // Forward delete immediately before a space
+        assertEquals("114 567.8900", amount.value)
+        assertEquals(1, amount.selectionStart)
+        amount.selectAll()
+        type("1 234 567,00000008900")
+        dialogRoot.click("Добавить доход")
+        await { root.find("1 234 567.000000089 ₽") != null }
+        controller.pause().stop().destroy()
+    }
+
+    private fun ListView.gesture(target: View, dx: Int = 0, dy: Int = 0, hold: Boolean = false,
+                                 during: () -> Unit = {}) {
+        val start = SystemClock.uptimeMillis()
+        val a = IntArray(2)
+        val b = IntArray(2)
+        getLocationInWindow(a)
+        target.getLocationInWindow(b)
+        val x = b[0] - a[0] + target.width / 2f
+        val y = b[1] - a[1] + target.height / 2f
+        fun event(action: Int, progress: Float) {
+            val e = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                x + progress * dx.dp, y + progress * dy.dp, 0)
+            dispatchTouchEvent(e)
+            e.recycle()
+        }
+        event(MotionEvent.ACTION_DOWN, 0f)
+        if (hold) ui.idleFor(Duration.ofMillis(800))
+        if (dx != 0 || dy != 0) for (step in 1..5) {
+            ui.idleFor(Duration.ofMillis(20))
+            event(MotionEvent.ACTION_MOVE, step / 5f)
+        }
+        during()
+        event(MotionEvent.ACTION_UP, 1f)
+        ui.idleFor(Duration.ofMillis(300))
+    }
+
+    @Test fun scrollingClosesActionsAndPreservesPositionAfterDeletion() {
+        val now = LocalDateTime.now().withHour(17).withMinute(18)
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cat = db.categories().first { it.name == "Кафе" }
+            for (i in 1..100) db.saveEntry(Entry(0, cat, i.toBigDecimal(), now.minusMinutes(i.toLong())))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("История")
+        await { root.find("Сегодня") != null }
+        fun current() = root.findViewById<ListView>(android.R.id.list)
+        val list = current()
+        fun row(index: Int) = list.getChildAt(index).all().filterIsInstance<SwipeRow>().single()
+        list.gesture(row(0), dx = -32)
+        assertNull(dialogRootOrNull())
+        assertEquals(0f, row(0).card.translationX, 0f)
+        list.gesture(row(3), dx = 5, dy = -165)
+        assertTrue(list.firstVisiblePosition > 0)
+        assertNull(dialogRootOrNull())
+        list.setSelection(55)
+        await { list.count == 100 }
+        list.setSelectionFromTop(68, -12.dp)
+        await { list.firstVisiblePosition == 68 }
+        val top = list.getChildAt(0).top
+        assertTrue(list.all().filterIsInstance<SwipeRow>().all {
+            it.card.translationX == 0f && it.find("Изменить операцию")!!.alpha == 0f && it.find("Удалить операцию")!!.alpha == 0f
+        })
+        list.gesture(row(2), dx = -90, dy = 4)
+        assertNotNull(dialogRoot.find("Кафе · 71 ₽"))
+        dialogRoot.click("Да")
+        await { current() != list && current().childCount > 0 }
+        assertEquals(68, current().firstVisiblePosition)
+        assertEquals(top, current().getChildAt(0).top)
+        assertNotNull(current().getChildAt(2).find("−72 ₽"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun swipeOneEntryAndKeepTheDateSeparate() {
+        val now = LocalDateTime.now().withHour(17).withMinute(58)
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cats = db.categories()
+            val groceries = cats.first { it.name == "Продукты" }
+            val apples = Product("Яблоки", 1.toBigDecimal(), 50.toBigDecimal())
+            db.saveEntry(Entry(0, groceries, apples.cost, now, "Супермаркет", card = "Тинькофф",
+                products = listOf(apples)))
+            db.saveEntry(Entry(0, groceries, 292.toBigDecimal(), now.minusMinutes(22)))
+            db.saveEntry(Entry(0, cats[2], 5000.toBigDecimal(), now.minusMinutes(40), card = "Тинькофф"))
+            db.saveEntry(Entry(0, cats[9], 5000.toBigDecimal(), now.minusMinutes(45), "Проект"))
+            db.saveEntry(Entry(0, cats[3], 40.toBigDecimal(), now.minusDays(1), "Проезд"))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("История")
+        await { root.find("Сегодня") != null }
+        val list = root.all().filterIsInstance<ListView>().single()
+        fun row(index: Int) = list.getChildAt(index).all().filterIsInstance<SwipeRow>().single()
+        fun front(index: Int) = row(index).card
+        list.gesture(row(0), hold = true)
+        assertTrue(front(0).isActivated)
+        assertFalse(root.find("Сегодня")!!.isActivated)
+        assertFalse(list.getChildAt(0).isActivated)
+        assertNull(dialogRootOrNull())
+        capture(root, "selected")
+        list.gesture(row(1), dx = -100) {
+            assertFalse(front(0).isActivated)
+            assertTrue("Swipe left offset ${front(1).translationX}, slop ${android.view.ViewConfiguration.get(root.context).scaledTouchSlop}", front(1).translationX < -70.dp)
+            assertNull(dialogRootOrNull())
+            assertEquals(1f, row(1).find("Удалить операцию")!!.alpha, 0f)
+            assertEquals(0f, row(1).find("Изменить операцию")!!.alpha, 0f)
+            capture(root, "swipe-delete")
+        }
+        assertNotNull(dialogRoot.find("Продукты · 292 ₽"))
+        capture(dialogRoot, "confirm")
+        dialogRoot.click("Нет")
+        assertEquals(5, list.count)
+        list.gesture(row(0))
+        await { dialogRootOrNull() != null }
+        assertNotNull(dialogRoot.find("Тинькофф · Сегодня · 17:58"))
+        assertNull(dialogRoot.find("Карта"))
+        capture(dialogRoot, "details")
+        dialogRoot.click("Закрыть")
+        assertTrue(row(1).performClick())
+        await { dialogRootOrNull() != null }
+        assertNotNull(dialogRoot.find("Сегодня · 17:36"))
+        dialogRoot.click("Закрыть")
+        list.gesture(row(0), dx = 95) {
+            assertTrue(front(0).translationX > 70.dp)
+            assertEquals(0, front(0).scrollX)
+            assertEquals(0f, (root.find("Сегодня")!!.parent as View).translationX, 0f)
+            assertEquals(1f, row(0).find("Изменить операцию")!!.alpha, 0f)
+            assertEquals(0f, row(0).find("Удалить операцию")!!.alpha, 0f)
+            capture(root, "swipe-edit")
+        }
+        await { dialogRootOrNull() != null }
+        assertNotNull(dialogRoot.find("Изменить операцию"))
+        assertNotNull(dialogRoot.find("Яблоки"))
+        dialogRoot.all().filterIsInstance<EditText>().last().setText("Для пирога")
+        dialogRoot.click("Сохранить")
+        await { root.find("Для пирога") != null }
+        val updated = root.all().filterIsInstance<ListView>().single()
+        val second = updated.getChildAt(1).all().filterIsInstance<SwipeRow>().single()
+        updated.gesture(second, dx = -95)
+        dialogRoot.click("Да")
+        await { root.find("−292 ₽") == null && root.find("Для пирога") != null && dialogRootOrNull() == null }
+        assertEquals(4, root.all().filterIsInstance<ListView>().single().count)
+        assertNotNull(root.find("Продукты"))
+        assertNotNull(root.find("−50 ₽"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun monthlySkinsOnlyChangeAppearanceAndShowNumericPlans() {
+        val now = LocalDateTime.now()
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cats = db.categories()
+            db.saveCard(Card(0, "Тинькофф", "1234"), true)
+            db.saveCard(Card(0, "Сбербанк", "2575"), false)
+            for (name in listOf("Альфа-Банк","ВТБ","Газпромбанк","Райффайзенбанк","Мой банк")) {
+                db.saveCard(Card(0, name, ""), false)
+            }
+            db.saveCategory(cats[2], java.time.YearMonth.now(), 3000.toBigDecimal())
+            db.saveEntry(Entry(0,cats[2],"2310.56".toBigDecimal(),now,card="Сбербанк"))
+            db.saveEntry(Entry(0,cats[8],"163005.27".toBigDecimal(),now,card="Тинькофф"))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        fun panel() = root.all().filterIsInstance<BalancePanel>().firstOrNull()
+        await { panel()?.style == BalanceStyle.BLACK }
+        assertNotNull(root.find("•• 1234"))
+        assertNull(root.find("Без плана"))
+        assertNotNull(root.find("3 000 ₽"))
+        assertNotNull(root.find("160 694.71 ₽"))
+        val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        val ring = PlanRing(42.toBigDecimal(), 100.toBigDecimal(), green)
+        ring.setBounds(0,0,100,100)
+        ring.draw(Canvas(bitmap))
+        assertEquals(0,bitmap.getPixel(50,50))
+        assertTrue(bitmap.getPixel(50,4) != 0)
+        bitmap.recycle()
+        capture(root, "t-card")
+        root.click("Настройки")
+        await { root.find("Мои карты") != null }
+        capture(root, "bank-list")
+        root.click("Тинькофф  •• 1234")
+        capture(dialogRoot, "bank-picker")
+        dialogRoot.click("Сбербанк  •• 2575")
+        await { host.preferences.defaultCard?.bank == "Сбербанк" }
+        root.click("Финансы")
+        await { panel()?.style == BalanceStyle.SILVER }
+        assertNotNull(root.find("•• 2575"))
+        assertNotNull(root.find("160 694.71 ₽"))
+        capture(root, "sber-card")
+        root.click("Год")
+        await { panel()?.style == BalanceStyle.BLUE }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun scanImageReviewAndSaveProducts() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Продукты")
+        dialogRoot.click("Без подкатегории")
+        dialogRoot.click("Пятёрочка")
+        dialogRoot.click("Сканировать чек")
+        capture(dialogRoot, "receipt-source")
+        assertNotNull(dialogRoot.find("Сфотографировать"))
+        for (extra in listOf("Снять только QR-код","Вставить текст чека","Электронный чек · JSON"))
+            assertNull(dialogRoot.find(extra))
+        dialogRoot.click("Выбрать изображение")
+        val request = shadowOf(host).nextStartedActivityForResult
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
+        assertEquals("image/*", request.intent.type)
+        val uri = Uri.parse("content://example/receipt.png")
+        shadowOf(host.contentResolver).registerInputStream(uri, javaClass.getResourceAsStream("/scan.png")!!)
+        // Android's native library cannot run on the host JVM. Optionally run the
+        // desktop engine on the decoded bitmap using the same model shipped in the APK.
+        val engine = System.getenv("ROVNO_TEST_TESSERACT")
+        host.receipts.readLayout = null
+        host.receipts.readText = { bitmap ->
+            check(bitmap.width > 500 && bitmap.height > 300)
+            if (engine.isNullOrBlank()) {
+                javaClass.getResourceAsStream("/scan.txt")!!.bufferedReader().use { it.readText() }
+            } else {
+                val process = ProcessBuilder(engine, "stdin", "stdout", "--tessdata-dir", "src/main/assets",
+                    "-l", "rus", "--psm", "6").redirectError(ProcessBuilder.Redirect.INHERIT).start()
+                process.outputStream.use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                val text = process.inputStream.bufferedReader().use { it.readText() }
+                check(process.waitFor() == 0)
+                text
+            }
+        }
+        host.onActivityResult(request.requestCode, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        await(attempts = 1500) { dialogRoot.find("Проверьте чек") != null }
+        assertNotNull(dialogRoot.find("Хлеб ржаной"))
+        capture(dialogRoot, "receipt-preview")
+        dialogRoot.click("Перенести товары · 322.38 ₽")
+        assertNotNull(dialogRoot.find("322.38"))
+        assertEquals(View.GONE, dialogRoot.find("Калькулятор")?.visibility)
+        capture(dialogRoot, "receipt-filled")
+        dialogRoot.click("Добавить расход")
+        await { root.find("322.38 ₽") != null && dialogRootOrNull() == null }
+        root.click("История")
+        await { root.find("Пятёрочка") != null }
+        root.click("Пятёрочка")
+        await { dialogRootOrNull() != null }
+        assertNotNull(dialogRoot.find("Яблоки свежие"))
+        assertNotNull(dialogRoot.find("0.75 × 120 ₽ = 90 ₽"))
+        assertTrue(File(host.cacheDir, "captures").listFiles().isNullOrEmpty())
+        dialogRoot.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun mismatchCorrectionAndReplacingExistingItems() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Покупки")
+        val form = dialogRoot
+        fun paste(text: String) {
+            val host = controller.get()
+            host.receipts.readLayout = { text }
+            form.click("Сканировать чек")
+            dialogRoot.click("Выбрать изображение")
+            val request=shadowOf(host).nextStartedActivityForResult
+            val uri=Uri.parse("content://example/image.png")
+            shadowOf(host.contentResolver).registerInputStream(uri,javaClass.getResourceAsStream("/scan.png")!!)
+            host.onActivityResult(request.requestCode,android.app.Activity.RESULT_OK,android.content.Intent().setData(uri))
+            await(1200) { dialogRootOrNull()!=null && dialogRoot.find("Проверьте чек")!=null }
+        }
+        paste("Хлеб 20.00\nИТОГ 30.00")
+        assertNotNull(dialogRoot.find("Только сумма · 30 ₽"))
+        assertNull(dialogRoot.find("Перенести товары · 20 ₽"))
+        dialogRoot.click("Исправить текст")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("Хлеб 30.00\nИТОГ 30.00")
+        dialogRoot.click("Проверить")
+        assertNull(dialogRoot.find("Только сумма · 30 ₽"))
+        dialogRoot.click("Перенести товары · 30 ₽")
+        paste("ИТОГ 110.12")
+        dialogRoot.click("Только сумма · 110.12 ₽")
+        dialogRoot.click("Отмена")
+        assertNotNull(form.find("Хлеб"))
+        assertNotNull(form.find("30"))
+        paste("Сыр 77.30")
+        dialogRoot.click("Перенести товары · 77.3 ₽")
+        dialogRoot.click("Перенести")
+        dialogRoot.click("Заменить")
+        assertNull(form.find("Хлеб"))
+        assertNotNull(form.find("Сыр"))
+        assertNotNull(form.find("77.3"))
+        form.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun cameraCaptureQrAndCancel() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        val form = dialogRoot
+        fun camera(): Pair<Int, Uri> {
+            form.click("Сканировать чек")
+            dialogRoot.click("Сфотографировать")
+            val request = shadowOf(host).nextStartedActivityForResult
+            assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, request.intent.action)
+            val output = request.intent.clipData!!.getItemAt(0).uri!!
+            assertEquals("content", output.scheme)
+            assertTrue(request.intent.flags and android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0)
+            return request.requestCode to output
+        }
+        val dismissed = camera()
+        host.onActivityResult(dismissed.first, android.app.Activity.RESULT_CANCELED, null)
+        assertTrue(File(host.cacheDir, "captures").listFiles().isNullOrEmpty())
+        val (request, uri) = camera()
+        val qr = com.google.zxing.qrcode.QRCodeWriter().encode(
+            "t=20261224T1712&s=125.70&fn=101010&i=111&fp=222&n=1",
+            com.google.zxing.BarcodeFormat.QR_CODE, 330, 330)
+        val pixels = IntArray(330 * 330) { if (qr[it % 330, it / 330]) -16777216 else -1 }
+        val image = Bitmap.createBitmap(pixels, 330, 330, Bitmap.Config.ARGB_8888)
+        host.contentResolver.openOutputStream(uri)!!.use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+        host.receipts.readLayout = { "" }
+        host.onActivityResult(request, android.app.Activity.RESULT_OK, null)
+        await { dialogRoot.find("Проверьте чек") != null }
+        assertNotNull(dialogRoot.find("Итог из QR-кода"))
+        assertNull(dialogRoot.find("Сверить по QR-коду"))
+        dialogRoot.click("Только сумма · 125.7 ₽")
+        assertNotNull(form.find("125.7"))
+        assertTrue(File(host.cacheDir, "captures").listFiles().isNullOrEmpty())
+        form.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun marketplaceSelectionAndShopIcons() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Маркетплейсы") != null }
+        for ((i, title) in listOf("Ozon","Wildberries","Бристоль","Чижик","Лента","Магнит","Красное & Белое","Пятёрочка").withIndex()) {
+            root.click(if (i < 2) "Маркетплейсы" else "Продукты")
+            dialogRoot.click("Без подкатегории")
+            if (i == 0) {
+                assertNull(dialogRoot.find("Магнит"))
+                capture(dialogRoot, "marketplaces")
+            }
+            dialogRoot.click(title)
+            dialogRoot.all().filterIsInstance<EditText>().first().setText((120 + i * 31).toString())
+            dialogRoot.click("Добавить расход")
+            await { dialogRootOrNull() == null }
+            if (i == 1) {
+                root.click("История")
+                await { root.find("Ozon") != null && root.find("Wildberries") != null }
+                capture(root, "market-history")
+                root.click("Финансы")
+                await { root.find("Продукты") != null }
+            }
+        }
+        root.click("История")
+        await { root.find("Пятёрочка") != null }
+        capture(root, "shop-brands")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun faresAndStoreLogosInHistoryAndEditor() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cat = db.categories().first { it.name == "Продукты" }
+            for ((i, shop) in listOf("Красное Белое", "Магнит", "Лента").withIndex()) {
+                db.saveEntry(Entry(0, cat, (172+i*50).toBigDecimal(), LocalDateTime.now().minusMinutes(15L+i), shop))
+            }
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Транспорт") != null }
+        root.click("Транспорт")
+        await { dialogRoot.find("40 ₽") != null }
+        dialogRoot.click("55 ₽")
+        assertNotNull(dialogRoot.find("55"))
+        capture(dialogRoot, "fares")
+        dialogRoot.click("Добавить быструю сумму")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("1200.123400")
+        dialogRoot.click("Добавить")
+        await { dialogRoot.find("1 200.1234 ₽") != null }
+        assertNotNull(dialogRoot.find("1 200.1234"))
+        dialogRoot.click("Закрыть")
+        root.click("Транспорт")
+        await { dialogRoot.find("1 200.1234 ₽") != null }
+        assertTrue(dialogRoot.find("1 200.1234 ₽")!!.performLongClick())
+        dialogRoot.click("Убрать")
+        await { dialogRoot.find("1 200.1234 ₽") == null }
+        dialogRoot.click("Закрыть")
+        root.click("Продукты")
+        await { dialogRoot.find("Добавить быструю сумму") != null }
+        assertNull(dialogRoot.find("55 ₽"))
+        dialogRoot.click("Без подкатегории")
+        capture(dialogRoot, "stores")
+        dialogRoot.click("Пятёрочка")
+        assertNotNull((dialogRoot.find("Продукты") as TextView).compoundDrawables[0])
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("287.6")
+        capture(dialogRoot, "store-editor")
+        dialogRoot.click("Добавить расход")
+        await { dialogRootOrNull() == null }
+        root.click("История")
+        await { root.find("Пятёрочка") != null }
+        assertNull(root.find("🛒"))
+        capture(root, "shops-history")
+        root.click("Пятёрочка")
+        await { dialogRootOrNull() != null }
+        assertNotNull((dialogRoot.find("Продукты") as TextView).compoundDrawables[0])
+        dialogRoot.click("Закрыть")
+        root.click("Настройки")
+        await { root.find("Значки магазинов") != null }
+        val toggle = root.find("Значки магазинов") as android.widget.Switch
+        toggle.performClick()
+        assertFalse(toggle.isChecked)
+        await { !host.preferences.storeIcons }
+        root.click("История")
+        await { root.find("Пятёрочка") != null }
+        assertNotNull(root.find("🛒"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun manageSubcategoriesWithoutLosingDraftOrOldOperations() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        val form = dialogRoot
+        form.all().filterIsInstance<EditText>().first().setText("120.037")
+        form.click("Без подкатегории")
+        dialogRoot.click("＋  Добавить")
+        val title = dialogRoot.all().filterIsInstance<EditText>().single()
+        title.setText("кофе")
+        dialogRoot.click("Добавить")
+        assertNotNull(title.error)
+        title.setText("Десерт")
+        dialogRoot.click("Добавить")
+        await { form.find("Десерт")!=null }
+        assertNotNull(form.find("120.037"))
+        form.click("Добавить расход")
+        await { root.find("120.037 ₽")!=null }
+        root.click("Кафе")
+        dialogRoot.click("Без подкатегории")
+        dialogRoot.click("Управлять")
+        capture(dialogRoot,"subcategories")
+        dialogRoot.click("Изменить Десерт")
+        dialogRoot.all().filterIsInstance<EditText>().single().setText("Выпечка")
+        dialogRoot.click("Сохранить")
+        assertNotNull(dialogRoot.find("Выпечка"))
+        dialogRoot.click("Удалить Кофе")
+        dialogRoot.click("Удалить")
+        dialogRoot.click("Готово")
+        await { dialogRoot.find("Управлять")!=null }
+        assertNotNull(dialogRoot.find("Выпечка"))
+        assertNull(dialogRoot.find("Кофе"))
+        dialogRoot.click("Выпечка")
+        dialogRoot.click("Закрыть")
+        root.click("История")
+        await { root.find("Выпечка") != null }
+        assertNull(root.find("Десерт"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun lendFromExpenseCategoryAndCollectWithoutDeadline() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Долг") != null }
+        root.click("Долг")
+        val form = dialogRoot
+        assertNotNull(form.find("Дал в долг"))
+        val fields = form.all().filterIsInstance<EditText>().toList()
+        fields[0].setText("Мария")
+        fields[1].setText("2000")
+        form.click("Без срока")
+        form.click("Добавить долг")
+        await { root.find("2 000 ₽")!=null }
+        root.click("Долги")
+        await { root.find("Мария")!=null }
+        root.click("Взял")
+        assertNull(root.find("Мария"))
+        root.click("Дал")
+        assertNotNull(root.find("Без срока"))
+        root.click("Мария")
+        dialogRoot.click("Получить возврат")
+        dialogRoot.click("Записать возврат")
+        await { root.find("Нет активных долгов")!=null }
+        root.click("Погашены")
+        assertNotNull(root.find("Мария"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun debtsFromTabAndRepayment() {
+        val now = LocalDateTime.now().minusDays(8)
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val out = db.categories().first { it.debt && it.kind == Kind.EXPENSE }
+            val inc = db.categories().first { it.debt && it.kind == Kind.INCOME }
+            db.saveDebtMovement(Entry(0,out,2200.toBigDecimal(),now),"Ирина",now.plusDays(5).toLocalDate())
+            db.saveDebtMovement(Entry(0,out,5000.toBigDecimal(),now),"Алексей",now.plusDays(9).toLocalDate())
+            db.saveDebtMovement(Entry(0,inc,1500.toBigDecimal(),now),"Елена",null)
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("Долги")
+        await { root.find("Ирина") != null }
+        assertNotNull(root.find("7 200 ₽"))
+        root.click("Добавить долг")
+        dialogRoot.click("Я взял в долг")
+        val fields=dialogRoot.all().filterIsInstance<EditText>().toList()
+        fields[0].setText("Сергей")
+        fields[1].setText("12300.15")
+        capture(dialogRoot,"new-debt")
+        dialogRoot.click("Добавить долг")
+        await { root.find("Сергей") != null }
+        root.click("Сергей")
+        dialogRoot.click("Вернуть долг")
+        val money=dialogRoot.all().filterIsInstance<EditText>().first()
+        money.setText("15000")
+        dialogRoot.click("Записать возврат")
+        assertNotNull(money.error)
+        money.setText("2000.15")
+        dialogRoot.click("Записать возврат")
+        await { root.find("10 300 ₽") != null }
+        capture(root,"debts")
+        root.click("Сергей")
+        capture(dialogRoot,"debt")
+        dialogRoot.click("Вернуть долг")
+        assertNotNull(dialogRoot.find("10 300"))
+        dialogRoot.click("Записать возврат")
+        await { root.find("Сергей")==null && root.find("Елена")!=null }
+        root.click("Погашены")
+        assertNotNull(root.find("Сергей"))
+        root.click("История")
+        await { root.find("Возврат · Сергей")!=null }
+        root.click("Возврат · Сергей")
+        await { dialogRootOrNull()!=null }
+        dialogRoot.click("Редактировать")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Изменить возврат")!=null }
+        dialogRoot.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun createIncomeAndConfirmCategoryDeletion() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Добавить категорию • Доходы")
+        val category = dialogRoot.all().filterIsInstance<EditText>().toList()
+        assertNull(dialogRoot.find("🎁"))
+        capture(dialogRoot, "new-category")
+        category.first().setText("Бонус")
+        category[1].setText("123.000400")
+        dialogRoot.click("Выбрать")
+        capture(dialogRoot, "icons")
+        dialogRoot.click("🎁")
+        assertNotNull(dialogRoot.find("🎁"))
+        dialogRoot.click("Редактировать подкатегории")
+        for (name in listOf("Конкурс","Работа")) {
+            dialogRoot.click("＋  Добавить подкатегорию")
+            dialogRoot.all().filterIsInstance<EditText>().single().setText(name)
+            dialogRoot.click("Добавить")
+        }
+        dialogRoot.click("Готово")
+        dialogRoot.click("Сохранить")
+        await { root.find("Бонус") != null }
+        assertNotNull(root.find("123.0004 ₽"))
+        assertTrue((root.find("Бонус")!!.parent as View).performLongClick())
+        dialogRoot.click("Редактировать")
+        assertNotNull(dialogRoot.find("🎁"))
+        assertNull(dialogRoot.find("🚌"))
+        capture(dialogRoot, "category")
+        dialogRoot.click("🎁")
+        dialogRoot.click("💼")
+        dialogRoot.click("Сохранить")
+        await { dialogRootOrNull() == null }
+        root.click("Бонус")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("0.100090000")
+        dialogRoot.click("Добавить доход")
+        await { root.find("0.10009 ₽") != null }
+        val cell = root.find("Бонус")!!.parent as View
+        assertTrue(cell.performLongClick())
+        dialogRoot.click("Удалить")
+        dialogRoot.click("Да, продолжить")
+        val word = dialogRoot.all().filterIsInstance<EditText>().single()
+        word.setText("нет")
+        dialogRoot.click("Продолжить")
+        assertNotNull(word.error)
+        word.setText("Удалить")
+        dialogRoot.click("Продолжить")
+        dialogRoot.click("Удалить категорию, оставить записи")
+        await { root.find("Бонус") == null }
+        assertNotNull(root.find("0.10009 ₽"))
+        root.click("История")
+        await { root.find("Бонус") != null }
+        root.click("Настройки")
+        await { root.find("Мои карты") != null }
+        val toggle = root.find("Письменное подтверждение") as android.widget.Switch
+        assertTrue(toggle.isChecked)
+        toggle.performClick()
+        assertFalse(toggle.isChecked)
+        await { !host.preferences.requireWord }
+        root.click("Финансы")
+        await { root.find("Покупки") != null }
+        assertTrue((root.find("Покупки")!!.parent as View).performLongClick())
+        dialogRoot.click("Удалить")
+        dialogRoot.click("Да, продолжить")
+        dialogRoot.click("Удалить категорию и записи")
+        await { root.find("Покупки") == null }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun screensAndPurchase() {
+        val today = LocalDateTime.now().withHour(14).withMinute(12)
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cats = db.report(Period()).categories
+            db.saveCard(Card(0, "Банк", "0123"), true)
+            listOf(4000, 10000, 700, 2000, 25000, 500, 3000, 500, 85000, 15000).forEachIndexed { index, plan ->
+                db.saveCategory(cats[index], java.time.YearMonth.from(today), plan.toBigDecimal())
+            }
+            listOf("3210.76", "7240", "890.50", "540", "24800", "0", "1500", "0", "85000", "12400", "0", "0")
+                .forEachIndexed { index, number ->
+                    if (number != "0") db.saveEntry(Entry(0, cats[index], number.toBigDecimal(),
+                        today.minusHours(index.toLong()).minusDays((index / 3).toLong()),
+                        subcategory = cats[index].subcategories.first(), card = "Банк  •• 0123"))
+                }
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Покупки")
+        assertNotNull(dialogRoot.find("Банк  •• 0123"))
+        dialogRoot.click("＋  Добавить товар")
+        val fields = dialogRoot.all().filterIsInstance<EditText>().toList()
+        assertEquals(3, fields.size)
+        fields[0].setText("Сыр")
+        fields[1].setText("0,25")
+        fields[2].setText("30.4000")
+        dialogRoot.click("Добавить")
+        val entry = ShadowDialog.getShownDialogs().last { it.isShowing }
+        val form = entry.findViewById<View>(android.R.id.content)
+        assertNotNull(form.find("7.6"))
+        capture(form, "purchase")
+        form.click("Добавить расход")
+        await { root.find("3 218.36 ₽") != null }
+        capture(root, "home")
+        root.click("История")
+        await { root.find("Все") != null }
+        capture(root, "history")
+        assertNotNull(root.find("Сегодня"))
+        root.click("Итоги за сегодня")
+        assertNotNull(dialogRoot.find("Итог дня"))
+        capture(dialogRoot, "day")
+        dialogRoot.click("Закрыть")
+        root.click("Аналитика")
+        await { root.find("По категориям") != null }
+        // The screenshot helper lays out a custom viewport. Check live scrolling before resizing it.
+        val scroll = root.all().filterIsInstance<ScrollView>().first()
+        scroll.scrollTo(0, 200.dp)
+        val y = scroll.scrollY
+        val h = scroll.height
+        val location = IntArray(2)
+        root.find("По категориям")!!.getLocationOnScreen(location)
+        val top = location[1]
+        assertTrue(y > 0)
+        fun toggle(text: String) {
+            root.all().filterIsInstance<TextView>().first { it.text == text && it.isClickable }.performClick()
+            ui.idle()
+            assertSame(scroll, root.all().filterIsInstance<ScrollView>().first())
+            assertEquals("Viewport changed", h, scroll.height)
+            assertEquals(y, scroll.scrollY)
+            root.find("По категориям")!!.getLocationOnScreen(location)
+            assertEquals(top, location[1])
+        }
+        toggle("Доходы")
+        toggle("Расходы")
+        scroll.scrollTo(0, 0)
+        capture(root, "stats")
+        root.click("Год")
+        await { root.find("Месяц") != null && root.find("Баланс за год") != null }
+        assertNotNull(root.find(months[today.monthValue - 1]))
+        assertNull(root.find(months[(today.monthValue + 2) % 12]))
+        root.click("Настройки")
+        await { root.find("Мои карты") != null }
+        capture(root, "settings")
+        controller.pause().stop().destroy()
+    }
+    @Test fun csvPickerPreviewAndNonConsecutiveMonths() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Настройки")
+        await { root.find("Импорт") != null }
+        val csv = """Дата,Тип,Категория,Сумма,Комментарий
+            |01.01.2026 10:11,Доход,Бонус,10300.0123,
+            |10.05.2026 10:33,Расход,Проезд,55,Автобус
+            |12.05.2026 17:01,Расход,Проезд,150,Такси
+            |01.10.2026 12:00,Доход,Бонус,9735.5,Премия
+            |01.10.2026 12:01,Расход,Аптека,52.95,Витамины""".trimMargin()
+        val uri = Uri.parse("content://example/input.csv")
+        shadowOf(host.contentResolver).registerInputStream(uri, csv.byteInputStream())
+        root.click("Импорт")
+        val request = shadowOf(host).nextStartedActivityForResult
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
+        host.onActivityResult(request.requestCode, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        await { dialogRootOrNull() != null }
+        capture(dialogRoot, "import")
+        dialogRoot.click("Импортировать")
+        await { root.find("Октябрь 2026") != null }
+        assertNotNull(root.find("19 777.5623 ₽"))
+        root.click("Аналитика")
+        await { root.find("По категориям") != null }
+        root.click("Назад")
+        await { root.find("Май 2026") != null }
+        root.click("Год")
+        await { root.find("Баланс за год") != null }
+        assertNull(root.find("Март"))
+        assertNotNull(root.find("Октябрь"))
+        capture(root, "year")
+        root.click("Май")
+        await { root.find("Май 2026") != null }
+        assertNotNull(root.find("−205 ₽"))
+        root.click("Настройки")
+        await { root.find("Экспорт") != null }
+        val output = java.io.ByteArrayOutputStream()
+        val target = Uri.parse("content://example/output.csv")
+        shadowOf(host.contentResolver).registerOutputStream(target, output)
+        root.click("Экспорт")
+        val save = shadowOf(host).nextStartedActivityForResult
+        assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, save.intent.action)
+        host.onActivityResult(save.requestCode, android.app.Activity.RESULT_OK, android.content.Intent().setData(target))
+        await { output.size() > 0 }
+        assertEquals(5, readCsv(output.toString("UTF-8").reader()).size)
+        controller.pause().stop().destroy()
+    }
+
+
+    private fun View.switchOff(title: String) {
+        val toggle = find(title) as android.widget.Switch
+        assertTrue(toggle.isChecked)
+        toggle.performClick()
+        ui.idle()
+        assertFalse(toggle.isChecked)
+    }
+
+    private fun fix(provider: String = LocationManager.GPS_PROVIDER, meters: Float = 12f,
+                    age: Long = 0L) = Location(provider).apply {
+        latitude = 51.533341
+        longitude = 46.034290
+        accuracy = meters
+        time = System.currentTimeMillis() - age
+        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos() - age * 1_000_000L
+    }
+
+    private fun MainActivity.systemLocation() = shadowOf(getSystemService(LocationManager::class.java)!!).apply {
+        setLocationEnabled(true)
+        setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+    }
+
+    @Test fun locationPermissionFixSaveHistoryEditAndRemove() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        val app = shadowOf(host.application)
+        app.denyPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        await { root.find("Кафе") != null }
+        root.click("Зарплата")
+        assertNull(dialogRoot.find("Прикрепить геометку"))
+        assertNull(shadowOf(host).lastRequestedPermission)
+        dialogRoot.click("Закрыть")
+        root.click("Кафе")
+        val request = shadowOf(host).lastRequestedPermission
+        assertEquals(ExpenseLocation.REQUEST, request.requestCode)
+        assertEquals(setOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION), request.requestedPermissions.toSet())
+        app.grantPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        host.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, intArrayOf(0,0))
+        ui.idle()
+        val form = dialogRoot
+        assertTrue((form.find("Прикрепить геометку") as android.widget.Switch).isChecked)
+        assertTrue(system.requestLocationUpdateListeners.isNotEmpty())
+        form.all().filterIsInstance<EditText>().first().setText("285.50")
+        system.simulateLocation(fix(LocationManager.NETWORK_PROVIDER, 440f))
+        system.simulateLocation(fix())
+        await { form.find("Точность ±12 м") != null }
+        capture(form, "location-entry")
+        form.click("Добавить расход")
+        await { root.find("285.5 ₽") != null && dialogRootOrNull() == null }
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        root.click("История")
+        await { root.find("Все") != null && root.find("−285.5 ₽") != null }
+        root.click("Кафе")
+        await { dialogRootOrNull() != null }
+        capture(dialogRoot, "location-details")
+        assertNotNull(dialogRoot.find("51.533341, 46.034290"))
+        system.setLastKnownLocation(LocationManager.GPS_PROVIDER, fix().apply { latitude = 10.1 })
+        dialogRoot.click("Редактировать")
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("550")
+        dialogRoot.click("Сохранить")
+        await { root.find("−550 ₽") != null && dialogRootOrNull() == null }
+        root.click("Кафе")
+        await { dialogRootOrNull() != null }
+        assertNotNull(dialogRoot.find("51.533341, 46.034290"))
+        dialogRoot.click("Редактировать")
+        dialogRoot.switchOff("Сохранить геометку")
+        dialogRoot.click("Сохранить")
+        await { dialogRootOrNull() == null }
+        Ledger(host).use { assertNull(it.history().single().geotag) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun locationDisabledInSettingsNeverPrompts() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        shadowOf(host.application).denyPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        await { root.find("Кафе") != null }
+        root.click("Настройки")
+        await { root.find("Геометки расходов") != null }
+        capture(root, "location-settings")
+        root.switchOff("Геометки расходов")
+        await { !host.preferences.expenseLocations }
+        root.click("Финансы")
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        assertNull(dialogRoot.find("Прикрепить геометку"))
+        assertNull(shadowOf(host).lastRequestedPermission)
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("50")
+        dialogRoot.click("Добавить расход")
+        await { root.find("50 ₽") != null }
+        Ledger(host).use { assertNull(it.history().single().geotag) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun locationPerEntryOptOutAndDeviceOffDiscardCachedFix() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        shadowOf(host.application).grantPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        system.setLastKnownLocation(LocationManager.GPS_PROVIDER, fix())
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        assertNotNull(dialogRoot.find("Точность ±12 м"))
+        dialogRoot.switchOff("Прикрепить геометку")
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("10")
+        dialogRoot.click("Добавить расход")
+        await { root.find("10 ₽") != null }
+        root.click("Кафе")
+        assertNotNull(dialogRoot.find("Точность ±12 м"))
+        system.setLocationEnabled(false)
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("20")
+        dialogRoot.click("Добавить расход")
+        await { root.find("30 ₽") != null }
+        Ledger(host).use { db -> assertTrue(db.history().all { it.geotag == null }) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun locationTimeoutAndClosingStopRequests() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        shadowOf(host.application).grantPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        ui.idleFor(Duration.ofSeconds(60))
+        system.setLastKnownLocation(LocationManager.GPS_PROVIDER, fix(age = 45_000))
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        assertNotNull(dialogRoot.find("Определяем место…"))
+        controller.pause()
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        controller.resume()
+        assertTrue(system.requestLocationUpdateListeners.isNotEmpty())
+        dialogRoot.click("Закрыть")
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        root.click("Кафе")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("75")
+        dialogRoot.click("Добавить расход")
+        assertNotNull(dialogRoot.find("Сохранить без геометки"))
+        ui.idleFor(Duration.ofSeconds(6))
+        await { root.find("75 ₽") != null }
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        Ledger(host).use { assertNull(it.history().single().geotag) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun locationApproximateFixArrivesDuringSave() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        shadowOf(host.application).denyPermissions(ACCESS_FINE_LOCATION)
+        shadowOf(host.application).grantPermissions(ACCESS_COARSE_LOCATION)
+        system.setLastKnownLocation(LocationManager.GPS_PROVIDER, fix())
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        assertNull(shadowOf(host).lastRequestedPermission)
+        assertTrue(system.getLocationRequests(LocationManager.GPS_PROVIDER).isEmpty())
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("44")
+        dialogRoot.click("Добавить расход")
+        assertNotNull(dialogRoot.find("Сохранить без геометки"))
+        system.simulateLocation(fix(LocationManager.NETWORK_PROVIDER, 1200f))
+        await { root.find("44 ₽") != null && dialogRootOrNull() == null }
+        ui.idleFor(Duration.ofSeconds(7))
+        Ledger(host).use { assertEquals(1200f, it.history().single().geotag?.accuracyMeters) }
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun locationPermissionDeniedAndServicesDisabledAllowNormalSaving() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        shadowOf(host.application).denyPermissions(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
+        system.setLocationEnabled(false)
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        assertNull(shadowOf(host).lastRequestedPermission)
+        assertNotNull(dialogRoot.find("Включить геолокацию на телефоне"))
+        dialogRoot.click("Закрыть")
+        system.setLocationEnabled(true)
+        root.click("Кафе")
+        val request = shadowOf(host).lastRequestedPermission
+        host.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, intArrayOf(-1,-1))
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        assertNotNull(dialogRoot.find("Разрешить доступ к геопозиции"))
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("80")
+        dialogRoot.click("Добавить расход")
+        await { root.find("80 ₽") != null }
+        root.click("Кафе")
+        assertSame(request, shadowOf(host).lastRequestedPermission)
+        dialogRoot.click("Закрыть")
+        Ledger(host).use { assertNull(it.history().single().geotag) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun locationWaitCanBeCancelledOrSkippedAndLateFixIsIgnored() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val system = host.systemLocation()
+        shadowOf(host.application).grantPermissions(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
+        await { root.find("Кафе") != null }
+        root.click("Кафе")
+        val editor = dialogRoot
+        editor.all().filterIsInstance<EditText>().first().setText("420")
+        editor.click("Добавить расход")
+        dialogRoot.click("Закрыть")
+        ui.idleFor(Duration.ofSeconds(6))
+        assertSame(editor, dialogRoot)
+        Ledger(host).use { assertTrue(it.history().isEmpty()) }
+        editor.click("Добавить расход")
+        dialogRoot.click("Сохранить без геометки")
+        system.simulateLocation(fix())
+        await { root.find("420 ₽") != null }
+        assertTrue(system.requestLocationUpdateListeners.isEmpty())
+        Ledger(host).use { assertNull(it.history().single().geotag) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun historySearchCombinesFieldsAndRetainsFocus() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val now = LocalDateTime.now().withNano(0)
+        Ledger(ctx).use { db ->
+            val debt = db.categories().first { it.kind == Kind.EXPENSE && it.debt }
+            db.saveDebtMovement(Entry(0, debt, 1000.toBigDecimal(), now), "Максим Смирнов", null)
+            db.saveDebtMovement(Entry(0, debt, 850.toBigDecimal(), now), "Максим Иванов", null)
+            val shop = db.categories().first { it.name == "Продукты" }
+            db.saveEntry(Entry(0, shop, 150.toBigDecimal(), now, "Пятёрочка", "Чай с мятой"))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("История")
+        await { root.find("Все") != null }
+        val query = root.find("Поиск в истории") as EditText
+        query.requestFocus()
+        query.setText("Долг Макс")
+        query.append(" С")
+        ui.idleFor(Duration.ofMillis(200))
+        await { root.find("Дал · Максим Смирнов") != null && root.find("Дал · Максим Иванов") == null }
+        assertSame(query, root.find("Поиск в истории"))
+        assertTrue(query.hasFocus())
+        assertNull(root.find("Пятёрочка"))
+        assertNotNull(root.find("−1 000 ₽"))
+        assertEquals(1, root.findViewById<ListView>(android.R.id.list).adapter.count)
+        capture(root, "history-search")
+        root.click("Доходы")
+        await { root.find("Ничего не найдено") != null }
+        assertEquals("Долг Макс С", query.value)
+        root.click("Расходы")
+        await { root.find("Дал · Максим Смирнов") != null }
+        query.setText("мят прод пяте")
+        ui.idleFor(Duration.ofMillis(200))
+        await { root.find("Чай с мятой") != null }
+        root.click("Итоги за сегодня")
+        assertNotNull(dialogRoot.find("−150 ₽"))
+        dialogRoot.click("Закрыть")
+        root.click("Очистить поиск")
+        await { root.find("Дал · Максим Иванов") != null }
+        assertEquals("",query.value)
+        assertEquals(3, root.findViewById<ListView>(android.R.id.list).adapter.count)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun historySearchStoreRankingAndDrillDown() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val now = LocalDateTime.now().withNano(0)
+        Ledger(ctx).use { db ->
+            val shop = db.categories().first { it.name == "Продукты" }
+            val cafe = db.categories().first { it.name == "Кафе" }
+            val purchase = Entry(0, shop, "1250.45".toBigDecimal(), now, "Пятёрочка", "На неделю")
+            db.saveEntry(purchase)
+            db.saveEntry(purchase.copy(amount = 750.toBigDecimal(), comment = "Овощи"))
+            db.saveEntry(purchase.copy(amount = 725.toBigDecimal(), comment = "В прошлом месяце", time = now.minusMonths(1)))
+            db.saveEntry(purchase.copy(subcategory = "Магнит", amount = 1804.toBigDecimal()))
+            db.saveEntry(purchase.copy(subcategory = "Красное & Белое", amount = "920.55".toBigDecimal()))
+            db.saveEntry(purchase.copy(subcategory = "Лента", amount = 635.toBigDecimal()))
+            db.saveEntry(purchase.copy(subcategory = "Чижик", amount = 350.toBigDecimal()))
+            db.saveEntry(purchase.copy(subcategory = "", amount = 70.toBigDecimal()))
+            db.saveEntry(purchase.copy(category = cafe, subcategory = "Кофе", amount = 220.toBigDecimal()))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("Аналитика")
+        await { root.find("По подкатегориям") != null }
+        root.click("По подкатегориям")
+        assertNotNull(root.find("Кофе"))
+        root.click("Все категории")
+        dialogRoot.click("🛒  Продукты")
+        assertNull(root.find("Кофе"))
+        assertNotNull(root.find("2 000.45 ₽"))
+        assertNotNull(root.find("Без подкатегории"))
+        assertNotNull(root.find("5 780 ₽"))
+        val scroll = root.all().filterIsInstance<ScrollView>().first()
+        ui.idle()
+        scroll.scrollTo(0, 385.dp)
+        capture(root, "store-ranking")
+        root.click("Все подкатегории")
+        dialogRoot.click("Пятёрочка")
+        assertNotNull(root.find("По фильтру"))
+        assertNull(root.find("Магнит"))
+        assertNotNull(root.find("2 000.45 ₽"))
+        val row = root.all().filterIsInstance<TextView>().last { it.text == "Пятёрочка" }
+        (row.parent.parent.parent as View).performClick()
+        await { root.find("Снять фильтр") != null }
+        assertNotNull(root.find("На неделю"))
+        assertNotNull(root.find("Овощи"))
+        assertNull(root.find("В прошлом месяце"))
+        assertEquals(2, root.findViewById<ListView>(android.R.id.list).adapter.count)
+        capture(root, "store-history")
+        val query = root.find("Поиск в истории") as EditText
+        query.setText("овощ")
+        ui.idleFor(Duration.ofMillis(200))
+        await { root.find("На неделю") == null }
+        assertNotNull(root.find("Овощи"))
+        root.click("Очистить поиск")
+        await { root.find("На неделю") != null }
+        host.onBackPressed()
+        await { root.find("По фильтру") != null }
+        assertNotNull(root.find("2 000.45 ₽"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun travelEditorCitiesAndRestaurantAliases() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            db.saveCategory(db.categories().single { it.name=="Транспорт" }.copy(name="Поездки"))
+            db.saveCategory(db.categories().single { it.name=="Кафе" }.copy(name="Кофе и рестораны"))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<View>(android.R.id.content)
+        await { root.find("Поездки")!=null }
+        root.click("Кофе и рестораны")
+        dialogRoot.click("Без подкатегории")
+        capture(dialogRoot,"restaurants")
+        for (shop in restaurants) assertNotNull(dialogRoot.find(shop.title))
+        dialogRoot.click("Burger King")
+        val title = dialogRoot.find("Кофе и рестораны") as TextView
+        assertNotNull(title.compoundDrawables[0])
+        dialogRoot.click("Закрыть")
+        root.click("Поездки")
+        val form=dialogRoot
+        form.click("Без подкатегории")
+        for (type in transports) assertNotNull(dialogRoot.find(type))
+        dialogRoot.click("Автобусы")
+        val fields=form.all().filterIsInstance<EditText>().toList()
+        fields.first().setText("55")
+        fields.single { it.hint=="Например, 284Б" }.setText("284Б")
+        form.click("Город")
+        dialogRoot.click("Энгельс")
+        form.click("Куда")
+        dialogRoot.click("Саратов")
+        capture(form,"trip")
+        form.click("Добавить расход")
+        await { root.find("55 ₽")!=null && dialogRootOrNull()==null }
+        root.click("История")
+        await { root.find("284Б автобус")!=null }
+        assertNotNull(root.find("Энгельс → Саратов"))
+        capture(root,"trip-history")
+        root.click("284Б автобус")
+        await { dialogRootOrNull()!=null }
+        dialogRoot.click("Редактировать")
+        val edit=dialogRoot
+        edit.click("Энгельс")
+        dialogRoot.click("Саратов")
+        edit.click("Автобусы")
+        dialogRoot.click("＋  Добавить")
+        dialogRoot.all().filterIsInstance<EditText>().single().setText("Поезда")
+        dialogRoot.click("Добавить")
+        await { edit.find("Поезда")!=null }
+        edit.click("Сохранить")
+        await { root.find("284Б поезд")!=null }
+        assertNotNull(root.find("Саратов"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun foldIncomeKeepsScrollAndHeader() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Кафе")!=null }
+        val scroll = root.all().filterIsInstance<ScrollView>().first()
+        scroll.scrollTo(0,10000)
+        ui.idle()
+        val before=scroll.scrollY
+        assertTrue(before>0)
+        val income=root.all().filterIsInstance<TextView>().last { it.text=="Доходы" }
+        val pos=IntArray(2)
+        income.getLocationOnScreen(pos)
+        val y=pos[1]
+        repeat(2) {
+            (income.parent as View).performClick()
+            ui.idleFor(Duration.ofMillis(120))
+            assertEquals(before,scroll.scrollY)
+            assertSame(scroll,root.all().filterIsInstance<ScrollView>().first())
+            income.getLocationOnScreen(pos)
+            assertEquals(y,pos[1])
+            assertEquals(it==1,root.find("Зарплата")!!.isShown)
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun mapShowsExpenseTotalsOpensMapAndSavesCorrection() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val time=LocalDateTime.now().withNano(0)
+        val coord=MapPoint(51.533907,46.016305)
+        val fix=Geotag(51.533997,46.016305,12f,1000000000)
+        val first=Ledger(ctx).use { db ->
+            val grocery=db.categories().first { it.name=="Продукты" }
+            val cafe=db.categories().first { it.name=="Кафе" }
+            val item=Entry(0,grocery, "705.90".toBigDecimal(),time, "Магнит", geotag=fix)
+            val id=db.saveEntry(item)
+            db.saveEntry(item.copy(amount=100.toBigDecimal()))
+            db.saveEntry(item.copy(amount=900.toBigDecimal(),geotag=null))
+            db.saveEntry(item.copy(amount=10.toBigDecimal(),time=time.minusMonths(1)))
+            db.saveEntry(item.copy(subcategory="Пятёрочка",amount=648.toBigDecimal(),
+                geotag=fix.copy(latitude=51.532725,longitude=46.016724)))
+            db.saveEntry(item.copy(subcategory="Перекрёсток",amount=2514.toBigDecimal(),
+                geotag=fix.copy(latitude=51.531437,longitude=46.017861)))
+            db.saveEntry(item.copy(category=cafe,subcategory="Кофе",amount=229.toBigDecimal(),
+                geotag=fix.copy(latitude=51.53115,longitude=46.0147)))
+            db.saveEntry(item.copy(subcategory="Бристоль",amount=357.toBigDecimal(),
+                geotag=fix.copy(latitude=51.533953,longitude=46.01314)))
+            id
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<View>(android.R.id.content)
+        val publicTile=System.getenv("ROVNO_TEST_TILE")?.let { File(it) }
+        host.tiles=MapTiles { key ->
+            if (publicTile!=null && key==TileKey(14,10286,5446))
+                VectorTile.read(key,publicTile.readBytes())
+            else if (publicTile!=null && key==TileKey(14,10286,5445) && publicTile.resolveSibling("north.pbf").exists())
+                VectorTile.read(key,publicTile.resolveSibling("north.pbf").readBytes())
+            else VectorTile(key).apply { shops.add(Shop("Магнит",coord)) }
+        }
+        fun waitMap(view: View):ExpenseMapView {
+            var map:ExpenseMapView?=null
+            await(500) {
+                ui.idleFor(Duration.ofMillis(60))
+                map=view.all().filterIsInstance<ExpenseMapView>().firstOrNull()
+                map?.hasFrame==true && view.find("Загрузка карты…")==null
+            }
+            return map!!
+        }
+        await { root.find("Кафе")!=null }
+        root.click("Аналитика")
+        await { root.find("Карта расходов")!=null }
+        root.click("Карта расходов")
+        val map=waitMap(root)
+        assertNotNull(root.find("4 553.9 ₽"))
+        capture(root,"expense-map")
+        assertTrue(map.targets.any { it.items.size==2 && it.sum.exact()=="805.9" })
+        root.click("Все места")
+        dialogRoot.click("Магнит")
+        await { root.find("805.9 ₽")!=null }
+        waitMap(root)
+        assertNotNull(root.find("805.9 ₽"))
+        val selectedMap=root.all().filterIsInstance<ExpenseMapView>().first()
+        assertTrue(selectedMap.performClick())
+        ui.idle()
+        assertNotNull(dialogRoot.find("705.9 ₽"))
+        dialogRoot.click("705.9 ₽")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Уточнить место")!=null }
+        dialogRoot.click("Открыть на карте")
+        await { shadowOf(host).peekNextStartedActivity()!=null }
+        val intent=shadowOf(host).nextStartedActivity
+        assertEquals("ru.yandex.yandexmaps",intent.`package`)
+        assertTrue(intent.dataString!!.contains("pt=46.01630"))
+        assertTrue(intent.dataString!!.contains(",51.53390"))
+        assertFalse(intent.dataString!!.contains("705"))
+        dialogRoot.click("Уточнить место")
+        val panel=dialogRoot
+        val editor=waitMap(panel)
+        capture(panel,"pin-adjust")
+        assertEquals(coord.lat,editor.center.lat,0.000002)
+        panel.click("Сохранить точку")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Уточнено вручную")!=null }
+        Ledger(host).use {
+            val location=it.mappedEntry(first)!!.geotag!!
+            assertNotNull(location.manual)
+            assertEquals(fix.original,location.original)
+        }
+        host.mapApp=MapApp.DGIS
+        dialogRoot.click("Открыть геометку")
+        assertEquals("ru.dublgis.dgismobile",shadowOf(host).nextStartedActivity.`package`)
+        dialogRoot.click("Уточнить место")
+        dialogRoot.click("Вернуть автоопределение")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Точность ±12 м")!=null }
+        dialogRoot.click("Закрыть")
+        host.onBackPressed()
+        await { root.find("По категориям")!=null }
+        controller.pause().stop().destroy()
+    }
+}

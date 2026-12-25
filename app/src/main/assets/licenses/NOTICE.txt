@@ -1,0 +1,12 @@
+Tesseract4Android 4.9.0 by Adaptech, Tesseract OCR and the tessdata_fast Russian model (Apache 2.0, apache.txt)
+https://github.com/adaptech-cz/Tesseract4Android
+https://github.com/tesseract-ocr/tessdata_fast
+Leptonica (lept.txt)
+ZXing Core 3.5.3 (Apache 2.0, zxing.txt), https://github.com/zxing/zxing
+AndroidX Annotation 1.3.0 (Apache 2.0)
+AndroidX ExifInterface 1.4.1 (Apache 2.0, exif.txt)
+ZXing-C++ 2.3.0, Android JNI and bitmap adapter (Apache 2.0, zxing-cpp.txt), https://github.com/zxing-cpp/zxing-cpp
+ONNX Runtime 1.20.0 © Microsoft Corporation (MIT, ort-license.txt and ort-notices.txt)
+PaddleOCR PP-OCRv3 mobile text detection and PP-OCRv5 eslav mobile recognition models
+© PaddlePaddle Authors (Apache 2.0, apache.txt), https://github.com/PaddlePaddle/PaddleOCR
+ONNX conversion and dictionary from https://huggingface.co/monkt/paddleocr-onnx (Apache 2.0).

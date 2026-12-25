@@ -1,0 +1,249 @@
+package ru.rovno.finance
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Resources
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import kotlin.math.roundToInt
+
+val Int.dp get() = (this * Resources.getSystem().displayMetrics.density).roundToInt()
+const val fill = ViewGroup.LayoutParams.MATCH_PARENT
+const val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+val ink = 0xfff4f7ff.toInt()
+val muted = 0xff9caac2.toInt()
+val blue = 0xff8eb8ff.toInt()
+val green = 0xff5ce4b5.toInt()
+val coral = 0xffff9586.toInt()
+val surface = 0xff191f2c.toInt()
+val field = 0xff242e40.toInt()
+val stroke = 0x18c8d6fe
+val accent = 0xff386ad7.toInt()
+val Kind.color get() = if (this == Kind.INCOME) green else coral
+
+fun tint(color: Int, alpha: Int) = (color and 0xffffff) or (alpha shl 24)
+fun shape(color: Int, radius: Int = 18, border: Int = 0) = GradientDrawable().apply {
+    cornerRadius = radius.dp.toFloat()
+    setColor(color)
+    if (border != 0) setStroke(1.dp, border)
+}
+
+fun View.pad(x: Int, y: Int = x) = setPadding(x.dp, y.dp, x.dp, y.dp)
+fun View.tap(action: () -> Unit) {
+    isFocusable = true
+    foreground = RippleDrawable(ColorStateList.valueOf(0x24ffffff), null, shape(Color.WHITE, 16))
+    setOnClickListener { action() }
+}
+
+fun Context.column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+fun Context.row() = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    gravity = Gravity.CENTER_VERTICAL
+    isBaselineAligned = false
+}
+
+fun <T: View> LinearLayout.put(child: T, w: Int = fill, h: Int = wrap, weight: Float = 0f,
+                              top: Int = 0, left: Int = 0, align: Int = -1): T {
+    addView(child, LinearLayout.LayoutParams(w, h, weight).apply {
+        topMargin = top.dp
+        leftMargin = left.dp
+        gravity = align
+    })
+    return child
+}
+
+fun LinearLayout.divider(top: Int = 0) = put(View(context).apply { setBackgroundColor(stroke) }, fill, 1.dp, top = top)
+
+fun Context.label(value: CharSequence, size: Int = 15, color: Int = ink, bold: Boolean = false,
+                  align: Int = Gravity.START or Gravity.CENTER_VERTICAL) = TextView(this).apply {
+    text = value
+    textSize = size.toFloat()
+    setTextColor(color)
+    typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+    gravity = align
+    includeFontPadding = false
+}
+
+fun TextView.single() = apply {
+    maxLines = 1
+    ellipsize = TextUtils.TruncateAt.END
+}
+
+// Shrink to fit a line when practical. Very long decimal values can wrap without ellipses.
+class Figure @JvmOverloads constructor(context: Context, sp: Int = 15) : TextView(context) {
+    private val display = resources.displayMetrics
+    private val largest = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), display)
+    private val smallest = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, minOf(11, sp - 1).toFloat(), display)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        if (width > 0 && text.isNotEmpty() && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            val full = paint.measureText(text.toString()) * largest / paint.textSize
+            val target = (largest * (width - 1) / full).coerceIn(smallest, largest)
+            if (kotlin.math.abs(target - textSize) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, target)
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
+
+fun Context.figure(value: String, size: Int, color: Int = ink, align: Int = Gravity.START) =
+    Figure(this, size).apply {
+        text = value
+        textSize = size.toFloat()
+        includeFontPadding = false
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(color)
+        gravity = align or Gravity.CENTER_VERTICAL
+    }
+
+fun Context.icon(res: Int, color: Int, iconSize: Int, boxSize: Int = iconSize,
+                 bg: Int = 0, description: String? = null) = ImageView(this).apply {
+    setImageResource(res)
+    setColorFilter(color)
+    contentDescription = description
+    if (bg != 0) background = shape(bg, boxSize / 2)
+    pad((boxSize - iconSize) / 2)
+    scaleType = ImageView.ScaleType.FIT_CENTER
+}
+
+fun Context.roundButton(res: Int, desc: String, action: () -> Unit, color: Int = blue, bg: Int = tint(color, 24)) =
+    icon(res, color, 22, 40, bg, desc).apply { tap(action) }
+
+fun Context.button(title: String, primary: Boolean = false, danger: Boolean = false, action: () -> Unit) =
+    label(title, 16, if (primary) Color.WHITE else if (danger) coral else blue, true, Gravity.CENTER).apply {
+        background = shape(if (primary) { if (danger) 0xffb53f48.toInt() else accent } else field, 15)
+        minimumHeight = 50.dp
+        pad(12, 12)
+        tap(action)
+    }
+
+fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) = row().apply {
+    background = shape(0x66070b14, 14, stroke)
+    pad(4)
+    fun select(i: Int) {
+        for (j in 0 until childCount) {
+            val child = getChildAt(j) as TextView
+            child.isSelected = i == j
+            child.setTextColor(if (i == j) ink else muted)
+            child.background = if (i == j) shape(0xff344762.toInt(), 11, 0x1af7fbff) else null
+            child.pad(2, 6)
+        }
+    }
+    options.forEachIndexed { i, option ->
+        put(label(option, 14, ink, true, Gravity.CENTER).apply {
+            minimumHeight = 34.dp
+            tap {
+                if (!isSelected) {
+                    select(i)
+                    onSelect(i)
+                }
+            }
+        }, 0, wrap, 1f)
+    }
+    select(index)
+}
+
+fun Context.panel() = column().apply { background = shape(surface, 22, stroke) }
+
+val palette = intArrayOf(0xffc099ff.toInt(), 0xff60d5ab.toInt(), 0xffffab6b.toInt(),
+    0xffffce64.toInt(), 0xff83bcff.toInt(), 0xffff8796.toInt(), 0xff96a1ff.toInt(), 0xff6ed9e4.toInt())
+val Category.hue get() = palette[((id - 1).coerceAtLeast(0) % palette.size).toInt()]
+
+fun Context.emoji(category: Category, diameter: Int = 50) =
+    label(category.icon, diameter / 2, ink, false, Gravity.CENTER).apply {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+enum class BalanceStyle { BLUE, BLACK, SILVER }
+class BalancePanel @JvmOverloads constructor(context: Context, val style: BalanceStyle = BalanceStyle.BLUE) : LinearLayout(context) {
+    private val lines = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density * 0.85f
+        color = 0x387cddff
+    }
+    init {
+        orientation = VERTICAL
+        val colors = when (style) {
+            BalanceStyle.BLACK -> intArrayOf(0xff242424.toInt(), 0xff393939.toInt(), 0xff2b2b2b.toInt())
+            BalanceStyle.SILVER -> intArrayOf(0xff808ca6.toInt(), 0xff505f71.toInt(), 0xff728595.toInt())
+            BalanceStyle.BLUE -> intArrayOf(0xff325fbe.toInt(), 0xff284f9b.toInt(), 0xff19396f.toInt())
+        }
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+            cornerRadius = 24.dp.toFloat()
+            if (this@BalancePanel.style != BalanceStyle.BLUE) setStroke(1.dp, 0x28ffffff)
+        }
+        clipToOutline = true
+        setWillNotDraw(false)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        lines.reset()
+        if (style == BalanceStyle.SILVER) return
+        if (style == BalanceStyle.BLACK) {
+            paint.style = Paint.Style.FILL
+            paint.shader = LinearGradient(0f, 0f, w * .5f, h * .15f,
+                0xff383838.toInt(), 0xff050505.toInt(), Shader.TileMode.CLAMP)
+            lines.moveTo(0f, 0f)
+            lines.lineTo(w * .31f, 0f)
+            lines.cubicTo(w * .44f, 0f, w * .47f, h * .12f, w * .505f, h * .21f)
+            lines.lineTo(w * .61f, h * .5f)
+            lines.lineTo(w * .505f, h * .79f)
+            lines.cubicTo(w * .47f, h * .88f, w * .44f, h.toFloat(), w * .31f, h.toFloat())
+            lines.lineTo(0f, h.toFloat())
+            lines.close()
+            return
+        }
+        for (i in 0..15) {
+            val t = i / 15f
+            lines.moveTo(w * (0.32f + t * 0.22f), -h * 0.08f)
+            lines.cubicTo(w * 0.74f, h * (0.04f + t * 0.5f),
+                w * (0.78f - t * 0.11f), h * (0.55f - t * 0.6f), w * 1.05f, h * (0.64f - t * 0.54f))
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawPath(lines, paint)
+    }
+}
+
+// Amounts remain decimal. Only the sweep in degrees is converted for Canvas.
+class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal, private val progress: Int) :
+    android.graphics.drawable.Drawable() {
+    private val width = 3.dp.toFloat()
+    private val rect = RectF()
+    private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = width
+        strokeCap = Paint.Cap.ROUND
+        style = Paint.Style.STROKE
+    }
+    private val sweep = when {
+        plan.signum() == 0 || value.signum() == 0 -> 0f
+        value >= plan -> 360f
+        else -> 360f * value.divide(plan, java.math.MathContext.DECIMAL64).toFloat()
+    }
+    override fun onBoundsChange(bounds: Rect) {
+        rect.set(bounds)
+        rect.inset(width / 2, width / 2)
+    }
+    override fun draw(canvas: Canvas) {
+        brush.color = 0xff354053.toInt()
+        canvas.drawOval(rect, brush)
+        if (sweep > 0) {
+            brush.color = progress
+            canvas.drawArc(rect, -90f, sweep, false, brush)
+        }
+    }
+    override fun setAlpha(alpha: Int) { brush.alpha = alpha }
+    override fun setColorFilter(filter: ColorFilter?) { brush.colorFilter = filter }
+    @Deprecated("No opacity optimization")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
