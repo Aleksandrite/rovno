@@ -242,3 +242,35 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
         canvas.drawPath(lines, paint)
     }
 }
+
+internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal, private val progress: Int) :
+    android.graphics.drawable.Drawable() {
+    private val width = 3.dp.toFloat()
+    private val rect = RectF()
+    private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = width
+        strokeCap = Paint.Cap.ROUND
+        style = Paint.Style.STROKE
+    }
+    internal val sweep = when {
+        plan.signum() == 0 || value.signum() == 0 -> 0f
+        value >= plan -> 360f
+        else -> 360f * value.divide(plan, java.math.MathContext.DECIMAL64).toFloat()
+    }
+    override fun onBoundsChange(bounds: Rect) {
+        rect.set(bounds)
+        rect.inset(width / 2, width / 2)
+    }
+    override fun draw(canvas: Canvas) {
+        brush.color = if (bankTheme) 0xff404043.toInt() else 0xff354053.toInt()
+        canvas.drawOval(rect, brush)
+        if (sweep > 0) {
+            brush.color = progress
+            canvas.drawArc(rect, -90f, sweep, false, brush)
+        }
+    }
+    override fun setAlpha(alpha: Int) { brush.alpha = alpha }
+    override fun setColorFilter(filter: ColorFilter?) { brush.colorFilter = filter }
+    @Deprecated("No opacity optimization")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}

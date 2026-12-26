@@ -15,6 +15,39 @@ class FinanceUpdateTest {
     private val now = LocalDateTime.of(2026,1,16,11,45)
     private val period = Period(YearMonth.from(now))
 
+    @Test fun adultProductsHaveTheirOwnIcon() {
+        for (name in listOf("Презервативы", "Презерватив 3 шт", "Секс игрушки", "Секс-игрушка",
+                "Сексигрушка", "Интимная игрушка", "Вибратор", "Игрушки для взрослых")) {
+            assertEquals("🔞", ProductKind.identify(name).icon)
+            assertEquals(ProductType.OTHER, ProductKind.identify(name).type)
+        }
+        assertNotEquals("🔞", ProductKind.identify("Мягкая игрушка").icon)
+        assertEquals("💊", ProductKind.identify("Витамины").icon)
+    }
+
+    @Test fun yogurtAndCurdSnacksUseMilkWithoutChangingFilters() {
+        for (name in listOf("Творожок Простоквашино", "Творожки", "Йогурт", "Йогурты", "Данон йогурт клубника")) {
+            assertEquals("🥛", ProductKind.identify(name).icon)
+            assertEquals(ProductType.FOOD, ProductKind.identify(name).type)
+        }
+        assertEquals("🥛", ProductKind.identify("Питьевой йогурт").icon)
+        assertEquals(ProductType.DRINK, ProductKind.identify("Йогурт питьевой").type)
+        assertEquals("🧀", ProductKind.identify("Творожный сыр").icon)
+    }
+
+    @Test fun productEmojiDistinguishBeerAndChocolate() {
+        for (name in listOf("Пиво", "ПИВО безалкогольное", "Светлое пиво 0,5 л")) {
+            assertEquals("🍺", ProductKind.identify(name).icon)
+            assertEquals(ProductType.DRINK, ProductKind.identify(name).type)
+        }
+        for (name in listOf("Шоколад", "Шоколад Россия молочный 75г", "Шоколадка", "Шоколадный батончик")) {
+            assertEquals("🍫", ProductKind.identify(name).icon)
+            assertEquals(ProductType.FOOD, ProductKind.identify(name).type)
+        }
+        assertEquals("🍰", ProductKind.identify("Торт шоколадный").icon)
+        assertEquals("🥤", ProductKind.identify("Газировка").icon)
+    }
+
     @Test fun partialPaymentsAndEditsAreAtomic() {
         val ctx=RuntimeEnvironment.getApplication()
         Ledger(ctx,"debts.db").use { db ->

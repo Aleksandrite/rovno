@@ -10,7 +10,7 @@ import android.util.LruCache
 
 private val pictures = LruCache<String, Bitmap>(96)
 private fun Context.applePicture(symbol: String): Bitmap? {
-    if (!Appearance.apple || symbol.isEmpty() || symbol.length > 12 || symbol[0].code < 0x2000) return null
+    if (symbol.isEmpty() || symbol.length > 12 || symbol[0].code < 0x2000) return null
     pictures.get(symbol)?.let { return it }
     val key = symbol.codePoints().toArray().filter { it != 0xfe0f }
         .joinToString("-") { it.toString(16).padStart(4,'0') }
@@ -20,8 +20,8 @@ private fun Context.applePicture(symbol: String): Bitmap? {
     } catch (_: java.io.IOException) { null }
 }
 
-internal fun Context.styledEmoji(value: CharSequence, size: Float): CharSequence {
-    if (!Appearance.apple || value.isEmpty() || value[0].code < 0x2000) return value
+internal fun Context.styledEmoji(value: CharSequence, size: Float, apple: Boolean = Appearance.apple): CharSequence {
+    if (!apple || value.isEmpty() || value[0].code < 0x2000) return value
     val symbol = value.toString().substringBefore(' ')
     val image = applePicture(symbol) ?: return value
     val drawable = BitmapDrawable(resources,image).apply { setBounds(0,0,size.toInt(),size.toInt()) }
@@ -31,7 +31,7 @@ internal fun Context.styledEmoji(value: CharSequence, size: Float): CharSequence
 }
 
 internal fun Context.drawEmoji(canvas: Canvas, symbol: String, x: Float, y: Float, paint: Paint) {
-    val image = applePicture(symbol)
+    val image = if (Appearance.apple) applePicture(symbol) else null
     if (image == null) {
         paint.textAlign = Paint.Align.CENTER
         canvas.drawText(symbol,x,y-(paint.ascent()+paint.descent())/2,paint)

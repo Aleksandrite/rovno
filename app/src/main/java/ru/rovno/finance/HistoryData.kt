@@ -47,9 +47,13 @@ internal fun Period.bounds(): Array<String> {
 internal data class HistoryKey(val time: String, val id: Long)
 
 internal fun Ledger.historyCursor(categoryId: Long?, kind: Kind?, period: Period?,
-                                  before: HistoryKey?, limit: Int): Cursor {
+                                  before: HistoryKey?, limit: Int, movementId: Long? = null): Cursor {
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
+    if (movementId != null) {
+        clauses += "m.id=?"
+        args += movementId.toString()
+    }
     if (categoryId != null) {
         clauses += "m.category_id=?"
         args += categoryId.toString()

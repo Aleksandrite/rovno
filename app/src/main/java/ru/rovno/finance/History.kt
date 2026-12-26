@@ -285,7 +285,7 @@ internal fun MainActivity.entryDetails(entry: Entry) {
             val product = it
             val productRow = body.put(row().apply {
                 pad(0, 10)
-                tap { openPrice(product.name) }
+                tap { openPrice(product.name, sheet) }
             })
             productRow.put(productIcon(ProductKind.identify(product.name)), 36.dp, 36.dp)
             val line = productRow.put(column(), 0, wrap, 1f, left = 10)

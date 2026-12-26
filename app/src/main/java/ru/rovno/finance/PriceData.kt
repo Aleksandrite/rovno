@@ -36,7 +36,7 @@ internal fun String.priceKey() = packPattern.replace(subKey()) {
 internal fun Product.unitCost(): BigDecimal =
     receiptCost?.divide(quantity, MathContext.DECIMAL128) ?: price
 
-internal data class PricePoint(val title: String, val shop: String, val at: LocalDateTime, val price: BigDecimal, val restaurant: Boolean) {
+internal data class PricePoint(val title: String, val shop: String, val at: LocalDateTime, val price: BigDecimal, val restaurant: Boolean, val movementId: Long) {
     val pack = title.packageSize()
     val standard = pack?.let { price.divide(it.amount, MathContext.DECIMAL128) }
     fun stale(today: LocalDate) = at.toLocalDate().isBefore(today.minusDays(60))
@@ -69,7 +69,7 @@ internal fun Ledger.priceItems(): List<PriceItem> {
         while (it.moveToNext()) aliases.getOrPut(it.getString(0)) { mutableListOf() }.add(it.getString(1))
     }
     val groups = linkedMapOf<String, MutableList<PricePoint>>()
-    readableDatabase.rawQuery("""SELECT COALESCE(i.title,p.title),p.title,m.sub,m.occurred,p.quantity,p.price,p.receipt_cost,c.title
+    readableDatabase.rawQuery("""SELECT COALESCE(i.title,p.title),p.title,m.sub,m.occurred,p.quantity,p.price,p.receipt_cost,c.title,m.id
         FROM product p JOIN movement m ON p.movement_id=m.id JOIN category c ON c.id=m.category_id
         LEFT JOIN item_alias a ON a.title=p.title LEFT JOIN item i ON i.id=a.item_id
         WHERE c.kind='EXPENSE' ORDER BY m.occurred,m.id,p.id""", null).use {
@@ -77,7 +77,7 @@ internal fun Ledger.priceItems(): List<PriceItem> {
             val product = Product(it.getString(1), it.getString(4).toBigDecimal(), it.getString(5).toBigDecimal(),
                 it.getString(6)?.toBigDecimal())
             groups.getOrPut(it.getString(0)) { mutableListOf() }.add(PricePoint(product.name,
-                it.getString(2).trim(), LocalDateTime.parse(it.getString(3)), product.unitCost(), it.getString(7).isDiningName()))
+                it.getString(2).trim(), LocalDateTime.parse(it.getString(3)), product.unitCost(), it.getString(7).isDiningName(), it.getLong(8)))
         }
     }
     return groups.map { (name, points) -> PriceItem(name, aliases[name] ?: listOf(name), points) }

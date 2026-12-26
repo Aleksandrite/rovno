@@ -63,7 +63,7 @@ internal class Ring(context: Context, private val slices: List<Slice>) : View(co
                 canvas.save()
                 canvas.translate(cx + r*cos(a).toFloat(), cy + r*sin(a).toFloat())
                 text.color = ink
-                text.textSize = diameter * .72f
+                text.textSize = diameter * .54f
                 context.drawEmoji(canvas, slice.icon, 0f, 0f, text)
                 canvas.restore()
             }

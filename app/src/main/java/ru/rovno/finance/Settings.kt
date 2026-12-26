@@ -65,14 +65,35 @@ fun MainActivity.settings(): View = header().apply {
     })
     appearance.put(label("Показывать логотипы магазинов, маркетплейсов и ресторанов при выборе подкатегории.", 14, muted), top = 3)
 
-    if (!assets.list("apple").isNullOrEmpty()) {
+    if (assets.list("apple")?.contains("1f6cd.png") == true) {
         appearance.divider(14)
-        appearance.put(toggle("Использовать эмодзи Apple", Appearance.apple).apply {
-            setOnCheckedChangeListener { _, checked ->
-                Appearance.apple = checked
-                getPreferences(android.content.Context.MODE_PRIVATE).edit().putBoolean("appleEmoji", checked).apply()
+        appearance.put(label("Стиль эмодзи", 14, muted), top = 14)
+        val choices = appearance.put(row(), top = 8)
+        fun select(apple: Boolean) {
+            for (i in 0 until choices.childCount) {
+                val option = choices.getChildAt(i)
+                option.isSelected = (i == 1) == apple
+                option.background = if (option.isSelected) shape(tint(blue, 34), 16, blue)
+                    else shape(field, 16, stroke)
             }
-        })
+        }
+        listOf("Система", "Apple").forEachIndexed { index, name ->
+            val apple = index == 1
+            choices.put(column().apply {
+                pad(6, 10)
+                put(label("", 29, ink, align = android.view.Gravity.CENTER).apply {
+                    text = styledEmoji("🛍️", textSize, apple)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, h = 42.dp)
+                put(label(name, 14, ink, true, android.view.Gravity.CENTER), top = 4)
+                tap {
+                    Appearance.apple = apple
+                    getPreferences(android.content.Context.MODE_PRIVATE).edit().putBoolean("appleEmoji", apple).apply()
+                    select(apple)
+                }
+            }, 0, wrap, 1f, left = index * 10)
+        }
+        select(Appearance.apple)
     }
 
     val cards = put(panel().apply { pad(16, 16) }, top = 14)

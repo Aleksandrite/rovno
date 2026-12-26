@@ -65,9 +65,13 @@ class ScreensTest {
         ui.idle()
         assertSame(settingsScroll, root.all().filterIsInstance<ScrollView>().first())
         assertEquals(position, settingsScroll.scrollY)
-        val apple = root.find("Использовать эмодзи Apple")
+        val apple = root.find("Apple")
         if (apple != null) {
-            apple.performClick()
+            root.click("Apple")
+            assertTrue((apple.parent as View).isSelected)
+            root.click("Система")
+            assertFalse(Appearance.apple)
+            root.click("Apple")
             assertTrue(host.styledEmoji("🛒", 32f) is android.text.Spanned)
         }
         val old = root.find("Т-Банк")
@@ -353,6 +357,44 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun productSymbolsInBothScreens() {
+        val items = listOf("Пиво светлое", "Шоколад молочный", "Творожок", "Йогурт", "Презервативы").map {
+            Product(it, 1.toBigDecimal(), 50.toBigDecimal())
+        }
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val category = db.categories().first { it.name == "Продукты" }
+            db.saveEntry(Entry(0, category, 250.toBigDecimal(), LocalDateTime.now(), "Магнит", products = items))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        fun checkIcons(screen: View) {
+            assertNotNull(screen.find("🍺"))
+            assertNotNull(screen.find("🍫"))
+            assertNotNull(screen.find("🔞"))
+            assertEquals(2, screen.all().filterIsInstance<TextView>().count { it.text.toString() == "🥛" })
+        }
+        await { root.find("Покупки") != null }
+        root.click("Аналитика")
+        await { root.find("Товары") != null }
+        root.click("Товары")
+        await { root.find("Творожок") != null }
+        checkIcons(root)
+        capture(root, "product-symbols")
+        root.click("Творожок")
+        dialogRoot.click("Перейти к чеку")
+        await { dialogRootOrNull() != null && dialogRoot.find("Йогурт") != null }
+        checkIcons(dialogRoot)
+        dialogRoot.click("Закрыть")
+        root.click("История")
+        await { root.find("Поиск в истории") != null && root.find("Магнит") != null }
+        root.click("Магнит")
+        await { dialogRootOrNull() != null && dialogRoot.find("Творожок") != null }
+        checkIcons(dialogRoot)
+        capture(dialogRoot, "receipt-symbols")
+        dialogRoot.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
     @Test fun productPricesInAnalyticsAndHistory() {
         val now = LocalDateTime.now()
         val milk = "Молоко 3,2% 900 мл"
@@ -413,6 +455,14 @@ class ScreensTest {
         root.click(milk)
         assertNotNull(dialogRoot.find("+12,5%"))
         capture(dialogRoot, "price-details")
+        dialogRoot.click("Перейти к чеку")
+        assertNotNull(dialogRoot.find("Выберите чек"))
+        capture(dialogRoot, "choose-receipt")
+        dialogRoot.click("Магнит")
+        await { dialogRootOrNull() != null && dialogRoot.find(milk) != null }
+        assertNotNull(dialogRoot.find("84.99 ₽"))
+        dialogRoot.click("Закрыть")
+        root.click(milk)
         dialogRoot.click("Похожий товар · $alias")
         dialogRoot.click("Объединить")
         await { dialogRootOrNull() != null && dialogRoot.find("Отделить · $alias") != null }
@@ -742,6 +792,14 @@ class ScreensTest {
         assertNotNull(root.find("3 000 ₽"))
         assertNotNull(root.find("160 694.71 ₽"))
         assertNull(root.find("🛒")?.background)
+        assertEquals(277.2672f, (root.find("🍔")!!.background as PlanRing).sweep, .01f)
+        val baselines = listOf("Покупки","Продукты","Кафе","Транспорт").map {
+            val label = root.find(it) as TextView
+            val point = IntArray(2)
+            label.getLocationOnScreen(point)
+            point[1] + label.baseline
+        }
+        assertEquals(1, baselines.distinct().size)
         capture(root, "t-card")
         root.click("Настройки")
         await { root.find("Мои карты") != null }
@@ -758,6 +816,7 @@ class ScreensTest {
         val monthlyHeight = panel()!!.height
         root.click("Год")
         await { panel()?.style == BalanceStyle.BLUE }
+        assertNull(root.find("🍔")!!.background)
         capture(root, "year-empty")
         assertEquals(monthlyHeight, panel()!!.height)
         assertNull(root.find("3 000 ₽"))
@@ -770,6 +829,7 @@ class ScreensTest {
         capture(dialogRoot, "year-limit")
         dialogRoot.click("Сохранить")
         await { root.find("12 000 ₽") != null }
+        assertEquals(69.3168f, (root.find("🍔")!!.background as PlanRing).sweep, .01f)
         capture(root, "year-card")
         root.click("Месяц")
         await { root.find("3 000 ₽") != null }

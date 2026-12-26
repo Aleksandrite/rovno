@@ -171,15 +171,15 @@ private fun MainActivity.productSearch(items: List<PriceItem>, initial: ProductF
     input.post { getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(input, 0) }
 }
 
-internal fun MainActivity.openPrice(name: String) {
+internal fun MainActivity.openPrice(name: String, origin: Sheet? = null) {
     query({ priceItems() }) { items ->
         val item = items.find { name in it.names }
         if (item == null) message("Нет сохранённых цен")
-        else priceCard(item, items, null) {}
+        else priceCard(item, items, null, origin) {}
     }
 }
 
-private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range: Period?, changed: (List<PriceItem>) -> Unit) {
+private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range: Period?, origin: Sheet? = null, changed: (List<PriceItem>) -> Unit) {
     val sheet = Sheet(this, item.title)
     sheet.heading.compoundDrawablePadding = 10.dp
     sheet.heading.text = styledEmoji("${item.kind.icon}  ${item.title}", sheet.heading.textSize)
@@ -236,7 +236,7 @@ private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range:
         sheet.commit({ regroup(groups, names); priceItems() }) { data ->
             changed(data)
             val group = data.find { item.title in it.names } ?: return@commit
-            priceCard(range?.let { group.during(it) } ?: group, data, range, changed)
+            priceCard(range?.let { group.during(it) } ?: group, data, range, origin, changed)
         }
     }
     fun ask(other: PriceItem) {
@@ -256,6 +256,48 @@ private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range:
         filter()
         chooser.show()
     }, top = 18)
+    body.put(button("Перейти к чеку") {
+        val receipts = item.points.asReversed().distinctBy { it.movementId }
+        fun open(point: PricePoint) {
+            sheet.commit({
+                historyCursor(null, null, null, null, 1, movementId = point.movementId).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.entry().copy(products = products(point.movementId)) else null
+                }
+            }) { entry ->
+                if (entry == null) message("Запись больше не доступна")
+                else {
+                    origin?.close()
+                    entryDetails(entry)
+                }
+            }
+        }
+        if (receipts.size == 1) open(receipts.first())
+        else {
+            val picker = Sheet(this, "Выберите чек")
+            val stamp = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", russian)
+            var offset = 0
+            fun more() {
+                for (point in receipts.subList(offset, minOf(offset + 30, receipts.size))) {
+                    val line = picker.body.put(column().apply {
+                        pad(8, 12)
+                        tap { picker.close(); open(point) }
+                    })
+                    val head = line.put(row())
+                    head.put(label(point.store(), 16, blue, true), 0, wrap, 1f)
+                    head.put(figure(point.price.money(), 16, ink), wrap, left = 8)
+                    line.put(label(point.at.format(stamp), 14, muted), top = 4)
+                    picker.body.divider()
+                    offset++
+                }
+                if (offset < receipts.size) picker.body.put(button("Показать ещё") {
+                    picker.body.removeViewAt(picker.body.childCount - 1)
+                    more()
+                }, top = 8)
+            }
+            more()
+            picker.show()
+        }
+    }, top = 10)
     if (item.names.size > 1) {
         sheet.caption("Объединённые названия")
         item.names.filter { it != item.title }.forEach { name ->

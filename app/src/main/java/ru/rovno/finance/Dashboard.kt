@@ -159,6 +159,7 @@ fun MainActivity.home(report: Report): View = header(true).apply {
         if (categories.isEmpty()) {
             grid.put(button("Новая категория") { categoryEditor(kind) }, top = 12)
         }
+        val hasPlans = categories.any { (report.plans[it.id]?.signum() ?: 0) > 0 }
         categories.chunked(count).forEach { line ->
             val cells = grid.put(row().apply { gravity = Gravity.TOP }, top = 8)
             for (index in 0 until count) {
@@ -183,12 +184,19 @@ fun MainActivity.home(report: Report): View = header(true).apply {
                         (planLabel?.let { ", ${kind.planLabel} — $it" } ?: "")
                     tap { entryEditor(cat) }
                     setOnLongClickListener { categoryMenu(cat, plan); true }
-                }, 0, wrap, 1f)
-                cell.put(label(cat.name, 13, ink, true, Gravity.CENTER).single())
+                }, 0, wrap, 1f, align = Gravity.TOP)
+                cell.put(label(cat.name, 13, ink, true, Gravity.CENTER).single().apply {
+                    setLines(1)
+                    minimumHeight = 20.dp
+                })
                 val diameter = if (resources.configuration.screenWidthDp >= 380) 60 else 54
-                cell.put(emoji(cat, diameter), diameter.dp, diameter.dp, top = 8)
+                cell.put(emoji(cat, diameter).apply {
+                    if (planLabel != null && !privacy.hidden) background = PlanRing(value, plan, color)
+                }, diameter.dp, diameter.dp, top = 6)
                 cell.put(figure(amountText(value), 13, color, Gravity.CENTER), top = 7)
-                if (planLabel != null) cell.put(figure(planLabel, 12, muted, Gravity.CENTER), top = 3)
+                if (hasPlans) cell.put(figure(planLabel.orEmpty(), 12, muted, Gravity.CENTER).apply {
+                    if (planLabel == null) visibility = View.INVISIBLE
+                }, top = 3)
             }
         }
     }
