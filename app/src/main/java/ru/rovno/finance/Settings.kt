@@ -14,7 +14,68 @@ fun MainActivity.toggle(title: String, enabled: Boolean) = Switch(this).apply {
 }
 
 fun MainActivity.settings(): View = header().apply {
-    val cards = put(panel().apply { pad(16, 16) }, top = 22)
+    fun section(name: String) = put(panel().apply {
+        pad(16, 16)
+        put(label(name, 19, ink, true))
+    }, top = 14)
+
+    val login = section("Вход")
+    val hasPin = access.store.enabled
+    login.put(label(if (hasPin) "PIN-код запрашивается при запуске и возврате в приложение."
+        else "Защитите вход в приложение кодом из шести цифр.", 14, muted), top = 8)
+    login.put(button(if (hasPin) "Изменить PIN-код" else "Установить PIN-код") {
+        access.show(if (hasPin) PinAction.CHANGE else PinAction.ENABLE)
+    }, top = 12)
+    if (hasPin) login.put(button("Отключить PIN-код", danger = true) {
+        access.show(PinAction.DISABLE)
+    }, top = 8)
+
+    val security = section("Безопасность")
+    security.put(toggle("Скрывать суммы", privacy.hidden).apply {
+        setOnCheckedChangeListener { _, checked -> privacy.setHidden(checked) }
+    }, top = 6)
+    security.put(label("Кнопка с глазом скрывает суммы на основных экранах. В деталях и при редактировании значения видны.", 14, muted))
+    security.divider(14)
+    security.put(toggle("Скрывать при перевороте", privacy.enabled).apply {
+        isEnabled = privacy.available
+        setOnCheckedChangeListener { _, checked -> privacy.configure(checked) }
+    }, top = 6)
+    security.put(label(if (privacy.available) "Поверните телефон экраном вниз на полсекунды. Суммы останутся скрытыми, пока вы не нажмёте на глаз."
+        else "На устройстве нет акселерометра. Используйте кнопку с глазом.", 14, muted))
+    security.divider(14)
+    security.put(label("Удаление категорий", 16, ink, true), top = 14)
+    security.put(toggle("Письменное подтверждение", preferences.requireWord).apply {
+        setOnCheckedChangeListener { _, checked ->
+            query({ setRequireWord(checked) }, { refresh(true) }) { refresh(true) }
+        }
+    }, top = 10)
+    security.put(label("Запрашивать слово «удалить». Сохранить ли записи, приложение спросит в любом случае.",
+        14, muted))
+
+    val appearance = section("Внешний вид")
+    appearance.put(label("Тема приложения", 14, muted), top = 12)
+    appearance.put(segment(listOf("Ровно", "Т-Банк"), if (bankTheme) 1 else 0) {
+        applyAppearance(it == 1)
+    }, top = 8)
+    appearance.divider(14)
+    appearance.put(toggle("Значки магазинов", preferences.storeIcons).apply {
+        setOnCheckedChangeListener { _, checked ->
+            changeStoreIcons(checked)
+        }
+    })
+    appearance.put(label("Показывать логотипы магазинов, маркетплейсов и ресторанов при выборе подкатегории.", 14, muted), top = 3)
+
+    if (!assets.list("apple").isNullOrEmpty()) {
+        appearance.divider(14)
+        appearance.put(toggle("Использовать эмодзи Apple", Appearance.apple).apply {
+            setOnCheckedChangeListener { _, checked ->
+                Appearance.apple = checked
+                getPreferences(android.content.Context.MODE_PRIVATE).edit().putBoolean("appleEmoji", checked).apply()
+            }
+        })
+    }
+
+    val cards = put(panel().apply { pad(16, 16) }, top = 14)
     val top = cards.put(row())
     top.put(label("Мои карты", 20, ink, true), 0, wrap, 1f)
     top.put(roundButton(R.drawable.ic_add, "Добавить карту", { cardEditor() }), 40.dp, 40.dp)
@@ -42,7 +103,7 @@ fun MainActivity.settings(): View = header().apply {
         item.put(icon(R.drawable.ic_edit, muted, 20, 40, description = "Изменить карту"), 40.dp, 40.dp)
     }
 
-    val location = put(panel().apply { pad(18, 12) }, top = 14)
+    val location = section("Местоположение")
     val locationHeading = location.put(row())
     locationHeading.put(icon(R.drawable.ic_location, blue, 22), 22.dp, 22.dp)
     locationHeading.put(toggle("Геометки расходов", preferences.expenseLocations).apply {
@@ -55,24 +116,32 @@ fun MainActivity.settings(): View = header().apply {
     location.put(segment(MapApp.entries.map { it.label },mapApp.ordinal) { mapApp=MapApp.entries[it] },top=6)
     location.put(label("Для карты и уточнения магазина загружаются участки OpenFreeMap. При открытии метки приложение карт получает координаты точки.",13,muted),top=8)
 
-    val appearance = put(panel().apply { pad(18, 12) }, top = 14)
-    appearance.put(toggle("Значки магазинов", preferences.storeIcons).apply {
+    val training = section("Обучение модели")
+    val allowed = samples.enabled
+    training.put(toggle("Использовать фотографии чеков для обучения", allowed).apply {
         setOnCheckedChangeListener { _, checked ->
-            query({ setStoreIcons(checked) }, { refresh(true) }) { refresh(true) }
-        }
-    })
-    appearance.put(label("Показывать логотипы магазинов, маркетплейсов и ресторанов при выборе подкатегории.", 14, muted), top = 3)
-    put(csvPanel(), top = 14)
-
-    val security = put(panel().apply { pad(18, 18) }, top = 14)
-    security.put(label("Удаление категорий", 19, ink, true))
-    security.put(toggle("Письменное подтверждение", preferences.requireWord).apply {
-        setOnCheckedChangeListener { _, checked ->
-            query({ setRequireWord(checked) }, { refresh(true) }) { refresh(true) }
+            if (checked == allowed) return@setOnCheckedChangeListener
+            isChecked = allowed
+            if (allowed) {
+                samples.revoke()
+                refresh(true)
+                message("Согласие отозвано. Копии для обучения удалены")
+            } else consentDialog()
         }
     }, top = 10)
-    security.put(label("Запрашивать слово «удалить». Сохранить ли записи, приложение спросит в любом случае.",
-        14, muted))
+    training.put(label(when {
+        allowed -> "Новые чеки автоматически отправляются разработчику. На телефоне сохранено ${samples.files().size} из 30. Отключение удалит местные копии."
+        samples.legacy -> "Автоотправка выключена. Прежние снимки остаются только на телефоне и не попадут в очередь."
+        else -> "Помогите улучшить распознавание товаров и цен. Новые фото чеков будут автоматически отправляться разработчику."
+    }, 14, muted), top = 6)
+    if (allowed || samples.legacy) training.put(button("Посмотреть снимки") { reviewSamples() }, top = 12)
+    if (samples.legacy) training.put(button("Удалить прежние копии", danger = true) {
+        confirm("Удалить копии?", "Оригиналы и операции сохранятся.", "Удалить") {
+            samples.revoke()
+            refresh(true)
+        }
+    }, top = 8)
+    put(csvPanel(), top = 14)
     val info = put(row().apply { pad(10, 8) }, top = 14)
     info.put(icon(R.drawable.ic_shield, muted, 21), 21.dp, 21.dp)
     info.put(label("Данные хранятся на устройстве. Все суммы в рублях.", 13, muted), 0, wrap, 1f, left = 10)

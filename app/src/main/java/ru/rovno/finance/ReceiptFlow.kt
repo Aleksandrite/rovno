@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
 
 internal class ReceiptFlow(private val host: MainActivity) {
     private val worker = Executors.newSingleThreadExecutor()
+    private var trainingConsent: String? = null
     private var capture: File? = null
     private var pending: ((Receipt) -> Unit)? = null
     internal var readLayout: ((ReceiptRaster) -> String)? = { raster ->
@@ -27,6 +28,7 @@ internal class ReceiptFlow(private val host: MainActivity) {
     fun start(apply: (Receipt) -> Unit) {
         val sheet = Sheet(host, "Добавить чек")
         sheet.text("Один чек в кадре. Сначала проверим QR-код, затем прочитаем товары и сумму.")
+        if (host.samples.enabled) sheet.text("Автоотправка для обучения включена. Снимок будет отправлен после съёмки или выбора файла. Отключить можно в настройках.")
         sheet.action("Сфотографировать") { sheet.close(); launch(true, apply) }
         sheet.body.put(host.button("Выбрать изображение") { sheet.close(); launch(false, apply) }, top = 10)
         sheet.show()
@@ -34,6 +36,7 @@ internal class ReceiptFlow(private val host: MainActivity) {
 
     private fun launch(camera: Boolean, apply: (Receipt) -> Unit) {
         try {
+            trainingConsent = host.samples.token
             pending = apply
             val intent = if (camera) {
                 val file = ReceiptProvider.capture(host)
@@ -63,6 +66,8 @@ internal class ReceiptFlow(private val host: MainActivity) {
 
     fun onResult(request: Int, result: Int, data: Intent?): Boolean {
         if (request != CAMERA && request != IMAGE) return false
+        val session = trainingConsent
+        trainingConsent = null
         val callback = pending
         val photo = capture
         val uri = data?.data
@@ -81,6 +86,9 @@ internal class ReceiptFlow(private val host: MainActivity) {
                 val file = photo ?: copyPhoto(uri)
                 val image = try { ReceiptImage.decode(file) } finally { file.delete() }
                 try {
+                    runCatching { host.samples.add(session, image) }.onFailure {
+                        host.runOnUiThread { host.message("Копия для обучения не сохранена") }
+                    }
                     ReceiptImage.scan(image, readText, layout=readLayout, onCode={ found ->
                         host.runOnUiThread {
                             if (progress.showing) status.text=if(found) "Сумма из QR-кода получена. Читаю товары…"

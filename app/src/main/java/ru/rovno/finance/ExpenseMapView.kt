@@ -266,7 +266,7 @@ internal class ExpenseMapView(
             icon.draw(canvas)
         } else {
             inkPen.textSize=16*dp
-            canvas.drawText(category.icon,cx,cy+5*dp,inkPen)
+            context.drawEmoji(canvas,category.icon,cx,cy,inkPen)
         }
         inkPen.textSize=13*dp
         if (inkPen.measureText(amount) > w-42*dp) inkPen.textSize *= (w-42*dp)/inkPen.measureText(amount)

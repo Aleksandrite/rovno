@@ -13,6 +13,8 @@ fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = 
         title.put(roundButton(R.drawable.ic_back,"К аналитике",{ go(Page.STATS) }),40.dp,40.dp)
         title.put(figure("Карта расходов",20),0,wrap,1f,left=8)
     } else title.put(label(page.title, 28, ink, true), 0, wrap, 1f)
+    if (page == Page.HISTORY || page == Page.DEBTS || mapOpen)
+        title.put(privacy.eye(), 40.dp, 40.dp, left = 6)
     if (withPeriod) {
         title.put(segment(listOf("Месяц", "Год"), if (period.yearMode) 1 else 0) {
             selectPeriod(period.copy(yearMode = it == 1))
@@ -89,18 +91,17 @@ fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: Strin
     }
     return BalancePanel(this, look).apply {
         pad(18, 17)
-        val top = put(row())
+        val top = put(row().apply { minimumHeight = 40.dp })
         val silver = look == BalanceStyle.SILVER
         val black = look == BalanceStyle.BLACK
-        if (silver) top.put(brandIcon(R.drawable.card_sber), 31.dp, 31.dp)
-        top.put(label(caption, 15, if (black || silver) ink else 0xffd0e2ff.toInt(), true),
-            0, wrap, 1f, left = if (silver) 10 else 0)
-        top.put(roundButton(R.drawable.ic_history, "История операций", { go(Page.HISTORY) },
-            ink, 0x20ffffff), 40.dp, 40.dp)
-        if (black) top.put(brandIcon(R.drawable.card_t), 33.dp, 33.dp, left = 10)
-        val value = put(row(), top = if (black || silver) 8 else 0)
-        value.put(figure(amount.rubles(), 35), 0, wrap, 1f)
-        if ((black || silver) && !card?.digits.isNullOrEmpty()) {
+        if (silver || black) top.put(brandIcon(if (black) R.drawable.card_t else R.drawable.card_sber), 31.dp, 31.dp)
+        top.put(figure(caption, 15, if (bankTheme || black || silver) ink else 0xffd0e2ff.toInt()).apply { maxLines = 1 },
+            0, wrap, 1f, left = if (silver || black) 8 else 0)
+        top.put(privacy.eye(), 40.dp, 40.dp, left = 5)
+        val value = put(row(), top = 8)
+        value.minimumHeight = label("", 35, ink, true).lineHeight
+        value.put(figure(amountText(amount), 35).apply { maxLines = 1 }, 0, wrap, 1f)
+        if (!privacy.hidden && (black || silver) && !card?.digits.isNullOrEmpty()) {
             value.put(label("•• ${card!!.digits.takeLast(4)}", 15, ink, true).apply {
                 letterSpacing = 0.06f
             }, wrap, left = 8)
@@ -111,11 +112,11 @@ fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: Strin
             val box = split.put(column(), 0, wrap, 1f)
             val heading = box.put(row())
             val incoming = kind == Kind.INCOME
-            val color = if (silver) ink else if (incoming) 0xff88ffcf.toInt() else 0xffffb5a9.toInt()
+            val color = if (bankTheme) kind.color else if (silver) ink else if (incoming) 0xff88ffcf.toInt() else 0xffffb5a9.toInt()
             heading.put(icon(if (incoming) R.drawable.ic_in else R.drawable.ic_out,
                 color, 16, 24, tint(color, 35)), 24.dp, 24.dp)
-            heading.put(label(kind.title, 14, if (black || silver) ink else 0xffdeebff.toInt()), wrap, left = 7)
-            box.put(figure(subtotal.rubles(), 18), top = 5)
+            heading.put(label(kind.title, 14, if (bankTheme || black || silver) ink else 0xffdeebff.toInt()), wrap, left = 7)
+            box.put(figure(amountText(subtotal), 18), top = 5)
         }
         metric(Kind.INCOME, totals.income)
         split.put(View(context).apply { setBackgroundColor(0x33ffffff) }, 1.dp, 40.dp)
@@ -168,7 +169,7 @@ fun MainActivity.home(report: Report): View = header(true).apply {
                 }
                 val value = report.amounts[cat.id] ?: BigDecimal.ZERO
                 val plan = report.plans[cat.id] ?: BigDecimal.ZERO
-                val planLabel = plan.takeIf { it.signum() > 0 }?.rubles()
+                val planLabel = plan.takeIf { it.signum() > 0 }?.let { amountText(it) }
                 val color = when {
                     value.signum() == 0 -> muted
                     plan.signum() == 0 -> kind.color
@@ -178,17 +179,15 @@ fun MainActivity.home(report: Report): View = header(true).apply {
                 val cell = cells.put(column().apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                     pad(2, 6)
-                    contentDescription = "${cat.name}, ${value.rubles()}" +
+                    contentDescription = "${cat.name}, ${amountText(value)}" +
                         (planLabel?.let { ", ${kind.planLabel} — $it" } ?: "")
                     tap { entryEditor(cat) }
-                    setOnLongClickListener { categoryMenu(cat, report.monthlyPlans[cat.id] ?: BigDecimal.ZERO); true }
+                    setOnLongClickListener { categoryMenu(cat, plan); true }
                 }, 0, wrap, 1f)
                 cell.put(label(cat.name, 13, ink, true, Gravity.CENTER).single())
                 val diameter = if (resources.configuration.screenWidthDp >= 380) 60 else 54
-                cell.put(emoji(cat, diameter).apply {
-                    background = PlanRing(value, plan, color)
-                }, diameter.dp, diameter.dp, top = 8)
-                cell.put(figure(value.rubles(), 13, color, Gravity.CENTER), top = 7)
+                cell.put(emoji(cat, diameter), diameter.dp, diameter.dp, top = 8)
+                cell.put(figure(amountText(value), 13, color, Gravity.CENTER), top = 7)
                 if (planLabel != null) cell.put(figure(planLabel, 12, muted, Gravity.CENTER), top = 3)
             }
         }

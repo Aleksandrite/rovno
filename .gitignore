@@ -9,3 +9,15 @@ local.properties
 
 *.p12
 password.txt
+/private.properties
+/app/src/main/assets/apple/
+verification/
+*.pem
+*.key
+*.apk
+*.aab
+*.idsig
+*.db
+*.sqlite*
+*.env
+*.zip

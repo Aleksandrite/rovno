@@ -33,6 +33,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
     val amount = money.amount
     val shortcuts = sheet.body.put(amountShortcuts(category, amount), top = 8)
 
+    var refreshProducts: () -> Unit = {}
     if (kind == Kind.EXPENSE || products.isNotEmpty()) {
         val tools = sheet.body.put(row(), top = 10)
         val add = button("＋  Добавить товар") {}.apply {
@@ -58,8 +59,13 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             }
             lines.removeAllViews()
             if (products.isNotEmpty()) lines.put(label("Сумма рассчитана по товарам", 13, muted), top = 8)
+            val hints = mutableListOf<TextView>()
             products.forEachIndexed { index, item ->
                 val row = lines.put(row(), top = 8)
+                row.put(productIcon(ProductKind.identify(item.name)), 32.dp, 32.dp).apply {
+                    tap { openPrice(item.name) }
+                    contentDescription = "История цен · ${item.name}"
+                }
                 val details = row.put(column().apply {
                     pad(2, 6)
                     tap {
@@ -68,17 +74,19 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
                             renderProducts()
                         }
                     }
-                }, 0, wrap, 1f)
+                }, 0, wrap, 1f, left = 6)
                 details.put(label(item.name, 15, ink, true))
                 val info = "${item.quantity.exact()} × ${item.price.rubles()}" +
                     if (item.receiptCost != null) " · по чеку" else ""
                 details.put(label(info, 13, muted), top = 4)
+                hints.add(details.put(label("", 13).apply { visibility = View.GONE }, top = 4))
                 row.put(figure(item.cost.rubles(), 15, ink, Gravity.END), 0, wrap, 0.7f, left = 5)
                 row.put(roundButton(R.drawable.ic_close, "Убрать ${item.name}", {
                     products.removeAt(index)
                     renderProducts()
                 }, muted), 40.dp, 40.dp, left = 6)
             }
+            priceHints(products.toList(), hints, original?.id ?: 0L, occurred)
         }
         if (kind == Kind.EXPENSE) tools.put(button("Сканировать чек") {
             receipts.start { result ->
@@ -108,6 +116,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
                 renderProducts()
             }
         }
+        refreshProducts = ::renderProducts
         renderProducts()
     }
     sheet.caption("Подкатегория")
@@ -160,16 +169,18 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
     val date = picker(occurred.toLocalDate().label(), R.drawable.ic_date) {
         DatePickerDialog(this, { _, y, m, d ->
             occurred = LocalDateTime.of(java.time.LocalDate.of(y, m + 1, d), occurred.toLocalTime())
+            refreshProducts()
             dateLabel.text = occurred.toLocalDate().label()
-        }, occurred.year, occurred.monthValue - 1, occurred.dayOfMonth).show()
+        }, occurred.year, occurred.monthValue - 1, occurred.dayOfMonth).also { showPicker(it) }
     }
     dateLabel = date.second
     whenRow.put(date.first, 0, wrap, 1.3f)
     val time = picker(occurred.format(clockFormat), R.drawable.ic_time) {
         TimePickerDialog(this, { _, hour, minute ->
             occurred = occurred.withHour(hour).withMinute(minute).withSecond(0)
+            refreshProducts()
             timeLabel.text = occurred.format(clockFormat)
-        }, occurred.hour, occurred.minute, true).show()
+        }, occurred.hour, occurred.minute, true).also { showPicker(it) }
     }
     timeLabel = time.second
     whenRow.put(time.first, 0, wrap, 1f, left = 8)

@@ -7,11 +7,11 @@ import android.view.Gravity
 import android.os.Build
 import java.math.BigDecimal
 
-fun MainActivity.categoryMenu(category: Category, monthlyPlan: BigDecimal) {
+fun MainActivity.categoryMenu(category: Category, currentPlan: BigDecimal) {
     val sheet = Sheet(this, "${category.icon}  ${category.name}")
     sheet.option("История", R.drawable.ic_history) { go(Page.HISTORY, category) }
     if (!category.debt) sheet.option("Подкатегории", R.drawable.ic_grid) { editSavedSubs(category) }
-    sheet.option("Редактировать", R.drawable.ic_edit) { categoryEditor(category.kind, category, monthlyPlan) }
+    sheet.option("Редактировать", R.drawable.ic_edit) { categoryEditor(category.kind, category, currentPlan) }
     sheet.option("Удалить", R.drawable.ic_delete, true) {
         confirm("Удалить категорию?", "Вы уверены, что хотите удалить «${category.name}»?", "Да, продолжить") {
             if (preferences.requireWord) confirmWord(category) else confirmEntries(category)
@@ -88,16 +88,18 @@ private fun MainActivity.pickEmoji(onChosen: (String) -> Unit) {
     sheet.show()
 }
 
-fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, monthlyPlan: BigDecimal = BigDecimal.ZERO) {
+fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, currentPlan: BigDecimal = BigDecimal.ZERO) {
     val sheet = Sheet(this, if (category == null) "Новая категория" else "Изменить категорию")
     val month = period.month
+    val annual = period.yearMode
     var selection = category?.icon
     val emoji = sheet.body.put(label("", 16, blue, true, Gravity.CENTER), wrap, wrap, align = Gravity.CENTER_HORIZONTAL)
     fun renderEmoji() {
         emoji.text = selection ?: "Выбрать"
         emoji.contentDescription = if (selection == null) "Выбрать значок" else "Изменить значок"
         emoji.textSize = if (selection == null) 16f else 38f
-        emoji.background = shape(field, 36, stroke)
+        emoji.background = if (selection == null) shape(field, 16, stroke) else null
+        emoji.text = styledEmoji(selection ?: "Выбрать", emoji.textSize)
         emoji.minimumWidth = 72.dp
         emoji.minimumHeight = if (selection == null) 50.dp else 72.dp
         emoji.pad(if (selection == null) 24 else 8, 8)
@@ -106,10 +108,11 @@ fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, monthlyP
     emoji.tap { pickEmoji { selection = it; renderEmoji() } }
     sheet.caption("Название")
     val name = sheet.body.put(input("Например, Спорт", category?.name.orEmpty(), limit = 48), top = 6)
-    sheet.caption(kind.planLabel)
-    val plan = moneyInput(sheet.body, "Сумма, ₽", if (monthlyPlan.signum() > 0) monthlyPlan.exact() else "",
+    sheet.caption(if (!annual) kind.planLabel else if (kind == Kind.EXPENSE) "Годовой лимит" else "План доходов на год")
+    val plan = moneyInput(sheet.body, "Сумма, ₽", if (currentPlan.signum() > 0) currentPlan.exact() else "",
         allowZero = true).amount
-    sheet.body.put(label("План на месяц с ${month.monthValue.toString().padStart(2, '0')}.${month.year} до следующего изменения.",
+    sheet.body.put(label(if (annual) "Только на ${month.year} год. Месячные планы не изменятся."
+        else "План на месяц с ${month.monthValue.toString().padStart(2, '0')}.${month.year} до следующего изменения.",
         13, muted), top = 7)
     var draft = category ?: Category(0,kind,"","")
     val renames = mutableListOf<Pair<String,String>>()
@@ -149,8 +152,8 @@ fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, monthlyP
             target == null -> plan.invalid("Введите сумму или оставьте поле пустым")
             else -> {
                 val updated = draft.copy(name=name.value,icon=icon,shopping=shopping?.isChecked == true)
-                val change = target.takeIf { it.compareTo(monthlyPlan) != 0 }
-                sheet.commit({ saveCategory(updated, month, change, renames) }) {
+                val change = target.takeIf { it.compareTo(currentPlan) != 0 }
+                sheet.commit({ saveCategory(updated, month, change, renames, annual) }) {
                     updateSubFilters(updated.id, renames)
                     collapsed.remove(kind)
                     refresh(true)

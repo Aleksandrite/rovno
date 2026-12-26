@@ -42,7 +42,7 @@ internal class SwipeRow(context: Context) : FrameLayout(context) {
         addView(card, fill, wrap)
         card.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_activated), shape(0xff263b5c.toInt(), 18, blue))
-            addState(intArrayOf(), shape(surface, 18, stroke))
+            addState(intArrayOf(), if (bankTheme) shape(0xff121212.toInt(), 18) else shape(surface, 18, stroke))
         }
     }
 

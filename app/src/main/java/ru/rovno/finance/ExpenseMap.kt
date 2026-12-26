@@ -107,7 +107,7 @@ internal fun MainActivity.mapScreen(report: Report, active: List<YearMonth>, poi
             val amount=put(row().apply { pad(18,13); tap { purchases(visible,cats) } })
             val summary=amount.put(column(),0,wrap,1f)
             summary.put(label("С геометками · ${visible.size}",13,muted,true))
-            summary.put(figure(visible.sumOf { it.amount }.rubles(),22),top=4)
+            summary.put(figure(amountText(visible.sumOf { it.amount }),22),top=4)
             amount.put(label("Список",15,blue,true),wrap,left=8)
             amount.put(icon(R.drawable.ic_next,blue,18),18.dp,18.dp,left=6)
         }

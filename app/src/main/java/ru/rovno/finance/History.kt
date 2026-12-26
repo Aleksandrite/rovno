@@ -162,7 +162,11 @@ private class EntriesAdapter(
 }
 
 private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) -> Unit) {
-    val root = host.column().apply { tag = this@EntryCell; pad(0, 4) }
+    val root = host.column().apply {
+        tag = this@EntryCell
+        layoutParams = AbsListView.LayoutParams(fill, wrap)
+        pad(0, 4)
+    }
     private val header = root.put(host.row().apply { pad(2, 2) })
     private val date = header.put(host.label("", 16, blue, true), wrap)
     private val net = header.put(host.figure("", 16, blue, Gravity.END), 0, wrap, 1f, left = 8)
@@ -183,10 +187,10 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
                 line.put(host.label(title, 16, ink, true), wrap)
                 line.put(host.figure(value, 18, color, Gravity.END), 0, wrap, 1f, left = 8)
             }
-            metric("Доходы", totals.income.rubles(), green)
-            metric("Расходы", totals.expense.rubles(), coral)
+            metric("Доходы", host.amountText(totals.income), green)
+            metric("Расходы", host.amountText(totals.expense), coral)
             details.body.divider(4)
-            metric("Итог дня", totals.balance.signedRubles(), blue)
+            metric("Итог дня", host.amountText(totals.balance, true), blue)
             details.show()
         }
     }
@@ -197,7 +201,12 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
             delete = { host.confirmDeletion(entry) }
         )
     })
-    private val item = swipe.card
+    private val item = swipe.card.apply {
+        // Reserve four text lines at the current font scale, independent of optional fields.
+        pad(12, 8)
+        layoutParams.height = maxOf(96.dp, host.label("", 15, ink, true).lineHeight +
+            3 * host.label("", 13).lineHeight + 30.dp)
+    }
 
     private fun withProducts(show: (Entry) -> Unit) {
         val selected = entry
@@ -210,7 +219,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
     private val middle = item.put(host.column(), 0, wrap, 1.4f, left = 10)
     private val title = middle.put(host.label("", 15, ink, true).single())
     private val sub = middle.put(host.label("", 13, blue).single(), top = 3)
-    private val direction = middle.put(host.label("", 13, ink), top = 3)
+    private val direction = middle.put(host.label("", 13, ink).single(), top = 3)
     private val caption = middle.put(host.label("", 13, muted).single(), top = 4)
     private val note = middle.put(host.label("", 13, muted).single(), top = 4)
     private val amount = item.put(host.figure("", 16, ink, Gravity.END), 0, wrap, 1f, left = 6)
@@ -222,7 +231,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         header.visibility = if (totals != null) View.VISIBLE else View.GONE
         if (totals != null) {
             date.text = entry.time.toLocalDate().label()
-            net.text = totals.balance.signedRubles()
+            net.text = host.amountText(totals.balance, true)
             info.contentDescription = "Итоги за " + entry.time.toLocalDate().label().lowercase(russian)
         }
         symbol.showCategory(category, entry.subcategory, host.preferences.storeIcons, false)
@@ -231,11 +240,12 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         sub.text = entry.subLabel
         direction.text = entry.trip?.direction
         direction.visibility = if (direction.text.isBlank()) View.GONE else View.VISIBLE
-        caption.text = listOf(entry.time.format(clockFormat), entry.card)
+        val fullRoute = direction.visibility == View.VISIBLE && sub.visibility == View.VISIBLE
+        caption.text = listOf(entry.time.format(clockFormat), if (fullRoute) entry.comment else "", entry.card)
             .filter { it.isNotEmpty() }.joinToString(" · ")
-        note.visibility = if (entry.comment.isNotBlank()) View.VISIBLE else View.GONE
+        note.visibility = if (!fullRoute && entry.comment.isNotBlank()) View.VISIBLE else View.GONE
         note.text = entry.comment
-        amount.text = (if (category.kind == Kind.INCOME) entry.amount else -entry.amount).signedRubles()
+        amount.text = host.amountText(if (category.kind == Kind.INCOME) entry.amount else -entry.amount, true)
         amount.setTextColor(category.kind.color)
     }
 }
@@ -272,8 +282,15 @@ internal fun MainActivity.entryDetails(entry: Entry) {
         sheet.caption("Товары")
         entry.products.forEach {
             body.divider(10)
-            body.put(label(it.name, 16, ink, true), top = 10)
-            sheet.text(it.description())
+            val product = it
+            val productRow = body.put(row().apply {
+                pad(0, 10)
+                tap { openPrice(product.name) }
+            })
+            productRow.put(productIcon(ProductKind.identify(product.name)), 36.dp, 36.dp)
+            val line = productRow.put(column(), 0, wrap, 1f, left = 10)
+            line.put(label(product.name, 16, blue, true))
+            line.put(label(product.description(), 14, muted), top = 4)
         }
     }
     if (entry.debtId != null) {

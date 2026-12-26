@@ -35,6 +35,435 @@ import java.time.LocalDateTime
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
 class ScreensTest {
+    @Test fun switchAppearanceAndShowRing() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cats = db.categories()
+            for ((i, value) in listOf(9296,6967,3558,2669,1940,1100).withIndex()) {
+                db.saveEntry(Entry(0,cats[listOf(0,1,5,3,2,4)[i]],value.toBigDecimal(),LocalDateTime.now()))
+            }
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        assertFalse(bankTheme)
+        assertNull(root.find("История операций"))
+        root.click("Настройки")
+        await { root.find("Т-Банк") != null }
+        val settingsScroll = root.all().filterIsInstance<ScrollView>().first()
+        settingsScroll.scrollTo(0, 360.dp)
+        val position = settingsScroll.scrollY
+        assertTrue(position > 0)
+        repeat(3) {
+            (root.find("Значки магазинов") as android.widget.Switch).performClick()
+            assertFalse(host.preferences.storeIcons)
+            root.click("Т-Банк")
+            (root.find("Значки магазинов") as android.widget.Switch).performClick()
+            assertTrue(host.preferences.storeIcons)
+            root.click("Ровно")
+        }
+        ui.idle()
+        assertSame(settingsScroll, root.all().filterIsInstance<ScrollView>().first())
+        assertEquals(position, settingsScroll.scrollY)
+        val apple = root.find("Использовать эмодзи Apple")
+        if (apple != null) {
+            apple.performClick()
+            assertTrue(host.styledEmoji("🛒", 32f) is android.text.Spanned)
+        }
+        val old = root.find("Т-Банк")
+        root.click("Т-Банк")
+        await { root.find("Т-Банк") !== old && root.find("Т-Банк")?.isSelected == true }
+        root.all().filterIsInstance<ScrollView>().first().scrollTo(0, 360.dp)
+        capture(root,"bank-theme")
+        root.click("Финансы")
+        await { root.find("Покупки") != null }
+        capture(root,"bank-home")
+        root.click("Аналитика")
+        await { root.all().any { it is Ring } }
+        assertNull(root.find("История операций"))
+        capture(root,"bank-analytics")
+        val scroll = root.all().filterIsInstance<ScrollView>().first()
+        scroll.scrollTo(0, 330.dp)
+        capture(root,"bank-ring")
+        root.click("История")
+        await { root.find("Поиск в истории") != null }
+        capture(root,"bank-history")
+        controller.pause().stop().destroy()
+        val next = Robolectric.buildActivity(MainActivity::class.java).setup()
+        assertTrue(bankTheme)
+        assertEquals(apple != null, Appearance.apple)
+        next.get().applyAppearance(false)
+        assertFalse(bankTheme)
+        next.pause().stop().destroy()
+    }
+
+    private fun accelerometer(): org.robolectric.shadows.ShadowSensorManager {
+        val manager = RuntimeEnvironment.getApplication().getSystemService(android.hardware.SensorManager::class.java)
+        return shadowOf(manager).apply {
+            addSensor(org.robolectric.shadows.ShadowSensor.newInstance(android.hardware.Sensor.TYPE_ACCELEROMETER))
+        }
+    }
+
+    @Test fun loginSetupLockAndDisable() {
+        accelerometer()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        val prefs = host.getSharedPreferences("access", 0)
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { it.toByte() }, "HmacSHA256")
+        var now = 100000L
+        host.access.store = PinStore(prefs, { key }, { now })
+        fun pin(digits: String) = digits.forEach { root.click(it.toString()) }
+        await { root.find("Покупки") != null }
+        root.click("Настройки")
+        await { root.find("Установить PIN-код") != null }
+        capture(root, "privacy-settings")
+        root.click("Установить PIN-код")
+        pin("102039")
+        pin("102038")
+        assertFalse(host.access.store.enabled)
+        pin("102039")
+        pin("102039")
+        await { root.find("Изменить PIN-код") != null }
+        assertFalse(prefs.all.values.any { it.toString().contains("102039") })
+        root.click("Изменить PIN-код")
+        pin("102039")
+        pin("222333")
+        pin("222333")
+        root.click("Добавить карту")
+        val bank = dialogRoot.all().filterIsInstance<EditText>().first()
+        bank.setText("Тест")
+        controller.pause().stop()
+        assertTrue(host.access.blocking)
+        assertFalse(bank.isShown)
+        controller.restart().start().resume().visible()
+        capture(root, "pin-entry")
+        repeat(5) { pin("102039") }
+        assertEquals(30L, host.access.store.remaining)
+        pin("222333")
+        assertTrue(host.access.blocking)
+        now += 31000
+        pin("222333")
+        assertFalse(host.access.blocking)
+        assertEquals("Тест",bank.value)
+        assertTrue(bank.isShown)
+        dialogRoot.click("Закрыть")
+        controller.pause().stop().destroy()
+        val fresh = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = fresh.get()
+        activity.access.store = PinStore(prefs, { key }, { now })
+        val next = activity.findViewById<View>(android.R.id.content)
+        assertNull(next.find("Покупки"))
+        assertTrue(activity.access.blocking)
+        "222333".forEach { next.click(it.toString()) }
+        await { next.find("Покупки") != null }
+        next.click("Настройки")
+        await { next.find("Отключить PIN-код") != null }
+        next.click("Отключить PIN-код")
+        "222333".forEach { next.click(it.toString()) }
+        await { next.find("Установить PIN-код") != null }
+        assertFalse(activity.access.store.enabled)
+        fresh.pause().stop().destroy()
+    }
+
+    @Test fun accelerometerOnlyConceals() {
+        val sensors = accelerometer()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        assertFalse(sensors.hasListener(host.privacy))
+        host.privacy.configure(true)
+        assertTrue(sensors.hasListener(host.privacy))
+        fun move(at: Long, z: Float) {
+            val event = org.robolectric.shadows.ShadowSensorManager.createSensorEvent(3)
+            event.values[2] = z
+            event.timestamp = at
+            sensors.sendSensorEventToListeners(event)
+        }
+        move(10L, -9.81f)
+        assertFalse(host.privacy.hidden)
+        move(500000020L, -9.81f)
+        await { root.find("Показать суммы") != null }
+        move(1200000020L, 9.81f)
+        assertTrue(host.privacy.hidden)
+        assertFalse(sensors.hasListener(host.privacy))
+        root.click("Показать суммы")
+        assertTrue(sensors.hasListener(host.privacy))
+        controller.pause().stop()
+        assertFalse(sensors.hasListener(host.privacy))
+        controller.destroy()
+    }
+
+    @Test fun balanceConcealAndFlip() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            db.saveEntry(Entry(0,db.categories().first(),355.toBigDecimal(),LocalDateTime.now()))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("355 ₽") != null }
+        val privacy = host.privacy
+        val down = floatArrayOf(0f,0f,-9.8f)
+        assertFalse(privacy.faceDown(down, 0))
+        assertFalse(privacy.faceDown(floatArrayOf(0f,0f,9.8f), 500000000L))
+        assertFalse(privacy.faceDown(down, 600000000L))
+        assertTrue(privacy.faceDown(down, 1100000000L))
+        root.click("Скрыть суммы")
+        await { root.find("Показать суммы") != null }
+        capture(root,"hidden-balance")
+        assertNull(root.find("355 ₽"))
+        assertNotNull(root.find("•••• ₽"))
+        root.click("История")
+        await { root.find("Поиск в истории") != null }
+        assertNotNull(root.find("Показать суммы"))
+        root.click("Аналитика")
+        await { root.find("Категории") != null }
+        assertNull(root.find("355 ₽"))
+        root.click("Показать суммы")
+        await { root.find("355 ₽") != null }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun oldConsentNeverQueuesExistingImages() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("receipt_consent",0).edit().putString("manual_share_v1","prior").commit()
+        val old = File(File(ctx.noBackupFilesDir,"samples").apply { mkdirs() },
+            "sample-${java.util.UUID.randomUUID()}.jpg").apply { writeText("old") }
+        val collection = TrainingPhotos(ctx)
+        assertFalse(collection.enabled)
+        assertTrue(collection.legacy)
+        collection.allow()
+        collection.resumeUploads()
+        assertEquals(Delivery.LOCAL, collection.status(old))
+        assertTrue(ctx.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.isEmpty())
+        collection.revoke()
+    }
+
+    @Test fun singleLineTBankAndParticles() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        val balance = "161480.76".toBigDecimal()
+        val panel = host.balancePanel(Totals(balance, java.math.BigDecimal.ZERO),balance,"Баланс на конец месяца",Card(1,"Тинькофф","6170"))
+        for (dp in listOf(320,360,393)) {
+            panel.measure(View.MeasureSpec.makeMeasureSpec((dp-32).dp,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+            panel.layout(0,0,panel.measuredWidth,panel.measuredHeight)
+            val value = panel.find(balance.rubles()) as TextView
+            assertEquals(1,value.lineCount)
+            assertTrue(value.paint.measureText(value.text.toString()) <= value.width)
+            assertNull(panel.find("История операций"))
+            assertNotNull(panel.find("Скрыть суммы"))
+        }
+        root.click("Скрыть суммы")
+        await { root.find("Показать суммы") != null }
+        capture(root,"particles")
+        val mask = root.find(HIDDEN_AMOUNT) as Figure
+        fun frame(): Bitmap = Bitmap.createBitmap(mask.width,mask.height,Bitmap.Config.ARGB_8888).also { mask.draw(Canvas(it)) }
+        val a = frame()
+        ui.idleFor(Duration.ofMillis(230))
+        assertFalse(a.sameAs(frame()))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun consentRetentionAndReceiver() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Настройки")
+        val opt = "Использовать фотографии чеков для обучения"
+        await { root.find(opt) != null }
+        val photos = host.samples
+        val image = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        photos.add(null, image)
+        assertTrue(photos.files().isEmpty())
+        (root.find(opt) as android.widget.Switch).performClick()
+        ui.idle()
+        assertFalse(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("ts.net") })
+        capture(dialogRoot, "consent")
+        dialogRoot.click("Отмена")
+        assertFalse(photos.enabled)
+        (root.find(opt) as android.widget.Switch).performClick()
+        ui.idle()
+        dialogRoot.click("Разрешаю")
+        await { root.find("Посмотреть снимки") != null }
+        val token = photos.token
+        repeat(32) { photos.add(token,image) }
+        assertEquals(30, photos.files().size)
+        val file = photos.files().first()
+        val scheduler = host.getSystemService(android.app.job.JobScheduler::class.java)
+        assertEquals(30, scheduler.allPendingJobs.size)
+        assertEquals(file, photos.resolve(file.name))
+        assertNull(photos.resolve("../"+file.name))
+        assertTrue(photos.pending(file, token!!))
+        root.click("Посмотреть снимки")
+        assertNotNull(dialogRoot.find(Delivery.WAITING.label))
+        assertTrue(photos.record(file,token,Delivery.RETRY))
+        ui.idle()
+        assertNotNull(dialogRoot.find(Delivery.RETRY.label))
+        assertTrue(photos.record(file,token,Delivery.SENT))
+        ui.idle()
+        assertNotNull(dialogRoot.find(Delivery.SENT.label))
+        assertFalse(photos.pending(file,token))
+        assertFalse(photos.record(file,token,Delivery.RETRY))
+        dialogRoot.click("Закрыть")
+        (root.find(opt) as android.widget.Switch).performClick()
+        ui.idle()
+        await { root.find("Посмотреть снимки") == null }
+        assertFalse(photos.enabled)
+        assertFalse(file.exists())
+        assertTrue(scheduler.allPendingJobs.isEmpty())
+        assertFalse(photos.record(file,token,Delivery.SENT))
+        assertNull(photos.resolve(file.name))
+        photos.allow()
+        photos.add(token,image)
+        assertTrue(photos.files().isEmpty())
+        photos.revoke()
+        image.recycle()
+        controller.pause().stop().destroy()
+    }
+
+    @Test @Config(sdk = [32], qualifiers = "ru-rRU-w320dp-h760dp-port-xhdpi")
+    fun narrowAnalyticsLabels() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            db.saveEntry(Entry(0, db.categories().first(), 200.toBigDecimal(), LocalDateTime.now()))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        val config = android.content.res.Configuration(host.resources.configuration).apply { fontScale = 1.3f }
+        @Suppress("DEPRECATION")
+        host.resources.updateConfiguration(config, host.resources.displayMetrics)
+        root.click("Аналитика")
+        await { root.find("Подкатегории") != null }
+        val bar = (root.find("Подкатегории")!!.parent as View).parent as View
+        bar.measure(View.MeasureSpec.makeMeasureSpec(256.dp, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        bar.layout(0, 0, bar.measuredWidth, bar.measuredHeight)
+        for (text in listOf("Категории", "Подкатегории", "Товары")) {
+            val label = root.find(text) as TextView
+            assertEquals(1, label.lineCount)
+            assertTrue(label.paint.measureText(text) <= label.width)
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun productPricesInAnalyticsAndHistory() {
+        val now = LocalDateTime.now()
+        val milk = "Молоко 3,2% 900 мл"
+        val alias = "Молоко 3,2% 0,9Л"
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val category = db.categories().first { it.name == "Продукты" }
+            fun buy(name: String, shop: String, days: Long, price: String) {
+                val product = Product(name, 1.toBigDecimal(), price.toBigDecimal())
+                db.saveEntry(Entry(0, category, product.cost, now.minusDays(days), shop, products = listOf(product)))
+            }
+            buy(milk, "Пятёрочка", 95, "79.99")
+            buy(milk, "Пятёрочка", 65, "82.99")
+            buy(milk, "Пятёрочка", 32, "89.99")
+            buy(milk, "Лента", 80, "94.90")
+            buy(milk, "Магнит", 5, "84.99")
+            buy(alias, "Магнит", 15, "85.99")
+            buy("Хлеб ржаной", "Лента", 2, "52.40")
+            buy(milk, "Пятёрочка", 0, "89.99")
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Аналитика")
+        await { root.find("Товары") != null }
+        root.click("Товары")
+        await { root.find(milk) != null }
+        root.click("Найти товар")
+        val input = dialogRoot.all().filterIsInstance<EditText>().first { it.hint == "Найти товар" }
+        input.setText("0,9л")
+        assertNull(dialogRoot.find("Хлеб ржаной"))
+        assertNotNull(dialogRoot.find(milk))
+        input.setText("")
+        dialogRoot.click("Еда")
+        assertNotNull(dialogRoot.find("Хлеб ржаной"))
+        assertNull(dialogRoot.find(milk))
+        dialogRoot.click("Напитки")
+        dialogRoot.click("Рестораны")
+        assertNull(dialogRoot.find(milk))
+        dialogRoot.click("Магазины")
+        assertNotNull(dialogRoot.find(milk))
+        capture(dialogRoot, "product-filter")
+        dialogRoot.click(milk)
+        assertNotNull(dialogRoot.find("+12,5%"))
+        dialogRoot.click("Закрыть")
+        root.click("Магазины · Напитки")
+        dialogRoot.click("Сбросить")
+        capture(root, "price-list")
+        val tabs = listOf("Категории", "Подкатегории", "Товары").map { root.find(it)!!.parent as View }
+        val bar = tabs.first().parent as View
+        for (width in listOf(320.dp, 360.dp + 1, 393.dp + 2, 430.dp)) {
+            bar.measure(View.MeasureSpec.makeMeasureSpec(width - 64.dp, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val middle = root.find("Подкатегории") as TextView
+            assertTrue(middle.paint.measureText(middle.text.toString()) <= middle.measuredWidth)
+            assertEquals(1, tabs.map { it.measuredWidth }.distinct().size)
+            assertTrue(tabs.all { it.measuredHeight == 48.dp })
+        }
+        root.click(milk)
+        assertNotNull(dialogRoot.find("+12,5%"))
+        capture(dialogRoot, "price-details")
+        dialogRoot.click("Похожий товар · $alias")
+        dialogRoot.click("Объединить")
+        await { dialogRootOrNull() != null && dialogRoot.find("Отделить · $alias") != null }
+        dialogRoot.click("Отделить · $alias")
+        dialogRoot.click("Отделить")
+        await { dialogRootOrNull() != null && dialogRoot.find("Похожий товар · $alias") != null }
+        dialogRoot.click("Закрыть")
+        root.click("История")
+        await { root.find("Пятёрочка") != null }
+        root.click("Пятёрочка")
+        await { dialogRootOrNull() != null && dialogRoot.find(milk) != null }
+        dialogRoot.click(milk)
+        await { dialogRootOrNull() != null && dialogRoot.find("+12,5%") != null }
+        controller.pause().stop().destroy()
+    }
+    @Test fun historyCardWidths() {
+        val now = LocalDateTime.now().withHour(14)
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cats = db.categories()
+            db.saveEntry(Entry(0, cats.first { it.name == "Продукты" }, "280.97".toBigDecimal(), now, "Пятёрочка"))
+            db.saveEntry(Entry(0, cats.first { it.name == "Транспорт" }, 54.toBigDecimal(), now.minusMinutes(8),
+                "Троллейбусы", "За двоих", trip = Trip("109", "Саратов", "Энгельс")))
+            db.saveEntry(Entry(0, cats.first { it.name == "Кафе" }, 424.toBigDecimal(), now.minusMinutes(20), "Яблонька"))
+            db.saveEntry(Entry(0, cats.first { it.kind == Kind.INCOME }, 750.toBigDecimal(), now.minusHours(1)))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("История")
+        await { root.find("Яблонька") != null }
+        capture(root, "history-width")
+        val list = root.all().filterIsInstance<ListView>().single()
+        for (size in listOf(320, 360, 393, 430)) {
+            list.measure(View.MeasureSpec.makeMeasureSpec(size.dp, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(640.dp, View.MeasureSpec.EXACTLY))
+            list.layout(0, 0, size.dp, 640.dp)
+            val rows = list.all().filterIsInstance<SwipeRow>().toList()
+            assertEquals(4, rows.size)
+            assertEquals(1, rows.map { it.card.height }.distinct().size)
+            for (row in rows) {
+                val pos = IntArray(2)
+                row.card.getLocationInWindow(pos)
+                val origin = IntArray(2)
+                list.getLocationInWindow(origin)
+                assertEquals(16.dp, pos[0] - origin[0])
+                assertEquals(size.dp - 2 * 16.dp, row.card.width)
+            }
+        }
+        controller.pause().stop().destroy()
+    }
+
     private val ui get() = shadowOf(Looper.getMainLooper())
     private val dialog: Dialog get() = ShadowDialog.getShownDialogs().last { it.isShowing }
     private val dialogRoot: View get() = dialog.findViewById(android.R.id.content)
@@ -312,13 +741,7 @@ class ScreensTest {
         assertNull(root.find("Без плана"))
         assertNotNull(root.find("3 000 ₽"))
         assertNotNull(root.find("160 694.71 ₽"))
-        val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
-        val ring = PlanRing(42.toBigDecimal(), 100.toBigDecimal(), green)
-        ring.setBounds(0,0,100,100)
-        ring.draw(Canvas(bitmap))
-        assertEquals(0,bitmap.getPixel(50,50))
-        assertTrue(bitmap.getPixel(50,4) != 0)
-        bitmap.recycle()
+        assertNull(root.find("🛒")?.background)
         capture(root, "t-card")
         root.click("Настройки")
         await { root.find("Мои карты") != null }
@@ -332,8 +755,25 @@ class ScreensTest {
         assertNotNull(root.find("•• 2575"))
         assertNotNull(root.find("160 694.71 ₽"))
         capture(root, "sber-card")
+        val monthlyHeight = panel()!!.height
         root.click("Год")
         await { panel()?.style == BalanceStyle.BLUE }
+        capture(root, "year-empty")
+        assertEquals(monthlyHeight, panel()!!.height)
+        assertNull(root.find("3 000 ₽"))
+        val cafe = root.find("Кафе")!!.parent as View
+        assertTrue(cafe.performLongClick())
+        ui.idle()
+        dialogRoot.click("Редактировать")
+        assertNotNull(dialogRoot.find("Годовой лимит"))
+        dialogRoot.all().filterIsInstance<EditText>().first { it.hint == "Сумма, ₽" }.setText("12000")
+        capture(dialogRoot, "year-limit")
+        dialogRoot.click("Сохранить")
+        await { root.find("12 000 ₽") != null }
+        capture(root, "year-card")
+        root.click("Месяц")
+        await { root.find("3 000 ₽") != null }
+        assertNull(root.find("12 000 ₽"))
         controller.pause().stop().destroy()
     }
 
@@ -632,6 +1072,22 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test
+    @Config(qualifiers = "ru-rRU-w320dp-h640dp-port-xhdpi")
+    fun debtButtonsHaveSpaceOnSmallScreens() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Кафе") != null }
+        root.click("Долги")
+        await { root.find("Добавить долг")?.width ?: 0 > 0 }
+        val eye = root.find("Скрыть суммы")!!
+        val add = root.find("Добавить долг")!!
+        assertTrue(add.left - eye.right >= 16.dp)
+        assertTrue(add.right <= (add.parent as View).width)
+        capture(root,"debts-small")
+        controller.pause().stop().destroy()
+    }
+
     @Test fun debtsFromTabAndRepayment() {
         val now = LocalDateTime.now().minusDays(8)
         Ledger(RuntimeEnvironment.getApplication()).use { db ->
@@ -797,14 +1253,14 @@ class ScreensTest {
         capture(dialogRoot, "day")
         dialogRoot.click("Закрыть")
         root.click("Аналитика")
-        await { root.find("По категориям") != null }
+        await { root.find("Категории") != null }
         // The screenshot helper lays out a custom viewport. Check live scrolling before resizing it.
         val scroll = root.all().filterIsInstance<ScrollView>().first()
         scroll.scrollTo(0, 200.dp)
         val y = scroll.scrollY
         val h = scroll.height
         val location = IntArray(2)
-        root.find("По категориям")!!.getLocationOnScreen(location)
+        root.find("Категории")!!.getLocationOnScreen(location)
         val top = location[1]
         assertTrue(y > 0)
         fun toggle(text: String) {
@@ -813,7 +1269,7 @@ class ScreensTest {
             assertSame(scroll, root.all().filterIsInstance<ScrollView>().first())
             assertEquals("Viewport changed", h, scroll.height)
             assertEquals(y, scroll.scrollY)
-            root.find("По категориям")!!.getLocationOnScreen(location)
+            root.find("Категории")!!.getLocationOnScreen(location)
             assertEquals(top, location[1])
         }
         toggle("Доходы")
@@ -854,7 +1310,7 @@ class ScreensTest {
         await { root.find("Октябрь 2026") != null }
         assertNotNull(root.find("19 777.5623 ₽"))
         root.click("Аналитика")
-        await { root.find("По категориям") != null }
+        await { root.find("Категории") != null }
         root.click("Назад")
         await { root.find("Май 2026") != null }
         root.click("Год")
@@ -1177,8 +1633,8 @@ class ScreensTest {
         val root = host.findViewById<View>(android.R.id.content)
         await { root.find("Кафе") != null }
         root.click("Аналитика")
-        await { root.find("По подкатегориям") != null }
-        root.click("По подкатегориям")
+        await { root.find("Подкатегории") != null }
+        root.click("Подкатегории")
         assertNotNull(root.find("Кофе"))
         root.click("Все категории")
         dialogRoot.click("🛒  Продукты")
@@ -1384,7 +1840,7 @@ class ScreensTest {
         await { dialogRootOrNull()!=null && dialogRoot.find("Точность ±12 м")!=null }
         dialogRoot.click("Закрыть")
         host.onBackPressed()
-        await { root.find("По категориям")!=null }
+        await { root.find("Категории")!=null }
         controller.pause().stop().destroy()
     }
 }

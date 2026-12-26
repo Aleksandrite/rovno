@@ -10,7 +10,7 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
 
-// Only an existing temporary capture can be opened through a one-file URI grant.
+// Only temporary camera captures may be opened through a one-file grant.
 class ReceiptProvider : ContentProvider() {
     companion object {
         private val namePattern = Regex("""photo-[0-9]+\.jpg""")
@@ -34,8 +34,10 @@ class ReceiptProvider : ContentProvider() {
     }
     override fun onCreate() = true
     override fun getType(uri: Uri) = "image/jpeg"
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-        ParcelFileDescriptor.open(resolve(uri), ParcelFileDescriptor.parseMode(mode))
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val file = resolve(uri)
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+    }
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                        selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor {
         val file = resolve(uri)

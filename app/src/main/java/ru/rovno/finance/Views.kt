@@ -17,16 +17,22 @@ import kotlin.math.roundToInt
 val Int.dp get() = (this * Resources.getSystem().displayMetrics.density).roundToInt()
 const val fill = ViewGroup.LayoutParams.MATCH_PARENT
 const val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-val ink = 0xfff4f7ff.toInt()
-val muted = 0xff9caac2.toInt()
-val blue = 0xff8eb8ff.toInt()
-val green = 0xff5ce4b5.toInt()
-val coral = 0xffff9586.toInt()
-val surface = 0xff191f2c.toInt()
-val field = 0xff242e40.toInt()
-val stroke = 0x18c8d6fe
-val accent = 0xff386ad7.toInt()
-val Kind.color get() = if (this == Kind.INCOME) green else coral
+// The app has a single activity. Read the persisted appearance before inflating any views.
+internal object Appearance {
+    var bank = false
+    var apple = false
+}
+internal val bankTheme get() = Appearance.bank
+val ink get() = if (bankTheme) 0xfff6f7f8.toInt() else 0xfff4f7ff.toInt()
+val muted get() = if (bankTheme) 0xffa0a4ad.toInt() else 0xff9caac2.toInt()
+val blue get() = if (bankTheme) 0xff619eff.toInt() else 0xff8eb8ff.toInt()
+val green get() = if (bankTheme) 0xff19d65d.toInt() else 0xff5ce4b5.toInt()
+val coral get() = if (bankTheme) 0xffff8571.toInt() else 0xffff9586.toInt()
+val surface get() = if (bankTheme) 0xff1d1d1f.toInt() else 0xff191f2c.toInt()
+val field get() = if (bankTheme) 0xff333336.toInt() else 0xff242e40.toInt()
+val stroke get() = if (bankTheme) 0x0dffffff else 0x18c8d6fe
+val accent get() = if (bankTheme) 0xff236bce.toInt() else 0xff386ad7.toInt()
+val Kind.color get() = if (this == Kind.INCOME) green else if (bankTheme) ink else coral
 
 fun tint(color: Int, alpha: Int) = (color and 0xffffff) or (alpha shl 24)
 fun shape(color: Int, radius: Int = 18, border: Int = 0) = GradientDrawable().apply {
@@ -63,8 +69,8 @@ fun LinearLayout.divider(top: Int = 0) = put(View(context).apply { setBackground
 
 fun Context.label(value: CharSequence, size: Int = 15, color: Int = ink, bold: Boolean = false,
                   align: Int = Gravity.START or Gravity.CENTER_VERTICAL) = TextView(this).apply {
-    text = value
     textSize = size.toFloat()
+    text = context.styledEmoji(value, textSize)
     setTextColor(color)
     typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
     gravity = align
@@ -81,11 +87,30 @@ class Figure @JvmOverloads constructor(context: Context, sp: Int = 15) : TextVie
     private val display = resources.displayMetrics
     private val largest = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), display)
     private val smallest = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, minOf(11, sp - 1).toFloat(), display)
+    private var veil: AmountVeil? = null
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && veil != null) invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (text != HIDDEN_AMOUNT && text != "из $HIDDEN_AMOUNT") {
+            super.onDraw(canvas)
+            return
+        }
+        val dots = veil ?: AmountVeil().also { veil = it }
+        dots.draw(this, canvas)
+        if (isShown && windowVisibility == VISIBLE && hasWindowFocus() &&
+            android.animation.ValueAnimator.areAnimatorsEnabled()) postInvalidateDelayed(33L)
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         if (width > 0 && text.isNotEmpty() && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
             val full = paint.measureText(text.toString()) * largest / paint.textSize
-            val target = (largest * (width - 1) / full).coerceIn(smallest, largest)
+            val minSize = if (maxLines == 1) 1f else smallest
+            val target = (largest * (width - 2.dp).coerceAtLeast(1) / full).coerceIn(minSize, largest)
             if (kotlin.math.abs(target - textSize) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, target)
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -124,14 +149,14 @@ fun Context.button(title: String, primary: Boolean = false, danger: Boolean = fa
     }
 
 fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) = row().apply {
-    background = shape(0x66070b14, 14, stroke)
+    background = if (bankTheme) shape(0xff29292b.toInt(), 30) else shape(0x66070b14, 14, stroke)
     pad(4)
     fun select(i: Int) {
         for (j in 0 until childCount) {
             val child = getChildAt(j) as TextView
             child.isSelected = i == j
             child.setTextColor(if (i == j) ink else muted)
-            child.background = if (i == j) shape(0xff344762.toInt(), 11, 0x1af7fbff) else null
+            child.background = if (i != j) null else if (bankTheme) shape(0xff505052.toInt(), 26) else shape(0xff344762.toInt(), 11, 0x1af7fbff)
             child.pad(2, 6)
         }
     }
@@ -151,7 +176,10 @@ fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) 
 
 fun Context.panel() = column().apply { background = shape(surface, 22, stroke) }
 
-val palette = intArrayOf(0xffc099ff.toInt(), 0xff60d5ab.toInt(), 0xffffab6b.toInt(),
+private val bankColors = intArrayOf(0xff51c5dd.toInt(), 0xffff9879.toInt(), 0xff67d497.toInt(),
+    0xffffb41f.toInt(), 0xffff902c.toInt(), 0xffb6cfdc.toInt(), 0xff9591ec.toInt(), 0xff60daca.toInt())
+val palette get() = if (bankTheme) bankColors else originalColors
+private val originalColors = intArrayOf(0xffc099ff.toInt(), 0xff60d5ab.toInt(), 0xffffab6b.toInt(),
     0xffffce64.toInt(), 0xff83bcff.toInt(), 0xffff8796.toInt(), 0xff96a1ff.toInt(), 0xff6ed9e4.toInt())
 val Category.hue get() = palette[((id - 1).coerceAtLeast(0) % palette.size).toInt()]
 
@@ -173,7 +201,7 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
         val colors = when (style) {
             BalanceStyle.BLACK -> intArrayOf(0xff242424.toInt(), 0xff393939.toInt(), 0xff2b2b2b.toInt())
             BalanceStyle.SILVER -> intArrayOf(0xff808ca6.toInt(), 0xff505f71.toInt(), 0xff728595.toInt())
-            BalanceStyle.BLUE -> intArrayOf(0xff325fbe.toInt(), 0xff284f9b.toInt(), 0xff19396f.toInt())
+            BalanceStyle.BLUE -> if (bankTheme) intArrayOf(0xff303033.toInt(), surface) else intArrayOf(0xff325fbe.toInt(), 0xff284f9b.toInt(), 0xff19396f.toInt())
         }
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
             cornerRadius = 24.dp.toFloat()
@@ -186,7 +214,7 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         lines.reset()
-        if (style == BalanceStyle.SILVER) return
+        if (style == BalanceStyle.SILVER || (bankTheme && style == BalanceStyle.BLUE)) return
         if (style == BalanceStyle.BLACK) {
             paint.style = Paint.Style.FILL
             paint.shader = LinearGradient(0f, 0f, w * .5f, h * .15f,
@@ -213,37 +241,4 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
         super.onDraw(canvas)
         canvas.drawPath(lines, paint)
     }
-}
-
-// Amounts remain decimal. Only the sweep in degrees is converted for Canvas.
-class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal, private val progress: Int) :
-    android.graphics.drawable.Drawable() {
-    private val width = 3.dp.toFloat()
-    private val rect = RectF()
-    private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeWidth = width
-        strokeCap = Paint.Cap.ROUND
-        style = Paint.Style.STROKE
-    }
-    private val sweep = when {
-        plan.signum() == 0 || value.signum() == 0 -> 0f
-        value >= plan -> 360f
-        else -> 360f * value.divide(plan, java.math.MathContext.DECIMAL64).toFloat()
-    }
-    override fun onBoundsChange(bounds: Rect) {
-        rect.set(bounds)
-        rect.inset(width / 2, width / 2)
-    }
-    override fun draw(canvas: Canvas) {
-        brush.color = 0xff354053.toInt()
-        canvas.drawOval(rect, brush)
-        if (sweep > 0) {
-            brush.color = progress
-            canvas.drawArc(rect, -90f, sweep, false, brush)
-        }
-    }
-    override fun setAlpha(alpha: Int) { brush.alpha = alpha }
-    override fun setColorFilter(filter: ColorFilter?) { brush.colorFilter = filter }
-    @Deprecated("No opacity optimization")
-    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }

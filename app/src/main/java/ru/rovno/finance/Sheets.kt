@@ -19,6 +19,8 @@ class Sheet(private val host: MainActivity, title: String) {
         isFocusableInTouchMode = true
     }
     private var busy = false
+    private var dismissed: (() -> Unit)? = null
+    private var hidden = false
     init {
         val chrome = host.column().apply {
             background = shape(surface, 24).apply {
@@ -34,6 +36,10 @@ class Sheet(private val host: MainActivity, title: String) {
             isVerticalScrollBarEnabled = false
             addView(body, fill, wrap)
         })
+        dialog.setOnDismissListener {
+            host.access.sheets.remove(this)
+            dismissed?.invoke()
+        }
         dialog.setContentView(chrome)
         dialog.setCanceledOnTouchOutside(true)
         dialog.window!!.apply {
@@ -45,14 +51,32 @@ class Sheet(private val host: MainActivity, title: String) {
     }
 
     fun show() {
+        host.access.sheets.add(this)
+        hidden = host.access.blocking
+        if (!hidden) reveal()
+    }
+
+    internal fun conceal() {
+        hidden = true
+        dialog.hide()
+    }
+
+    internal fun reveal() {
+        hidden = false
+        if (host.access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         dialog.window!!.setLayout(fill, wrap)
         body.requestFocus()
     }
 
-    fun close() { if (!busy) dialog.dismiss() }
-    internal fun onDismiss(action: () -> Unit) = dialog.setOnDismissListener { action() }
-    val showing get() = dialog.isShowing
+    internal fun dispose() {
+        host.access.sheets.remove(this)
+        hidden = false
+        dialog.dismiss()
+    }
+    fun close() { if (!busy) dispose() }
+    internal fun onDismiss(action: () -> Unit) { dismissed = action }
+    val showing get() = hidden || dialog.isShowing
 
     fun text(message: String) = body.put(host.label(message, 15, muted).apply {
         setLineSpacing(3.dp.toFloat(), 1f)
@@ -80,7 +104,7 @@ class Sheet(private val host: MainActivity, title: String) {
             busy = false
             dialog.setCancelable(true)
         }) {
-            dialog.dismiss()
+            dispose()
             done(it)
         }
     }
@@ -158,4 +182,12 @@ fun MainActivity.picker(title: String, mark: ImageView, size: Int, onClick: () -
     val text = item.put(label(title, 15), 0, wrap, 1f, left = 10)
     item.put(icon(R.drawable.ic_down, muted, 16), 16.dp, 16.dp, left = 4)
     return item to text
+}
+
+internal fun MainActivity.showPicker(dialog: Dialog) {
+    if (access.blocking) return
+    access.picker = dialog
+    dialog.setOnDismissListener { if (access.picker === dialog) access.picker = null }
+    if (access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    dialog.show()
 }

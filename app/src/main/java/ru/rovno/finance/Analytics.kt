@@ -1,9 +1,5 @@
 package ru.rovno.finance
 
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -32,6 +28,7 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
     maps.put(label("Карта расходов",16,ink,true),0,wrap,1f,left=10)
     maps.put(icon(R.drawable.ic_next,muted,18),18.dp,18.dp)
     if (active.isEmpty()) {
+        put(button("Товары") { showEmptyPrices() }, top = 12)
         put(panel().apply {
             pad(20, 32)
             put(label("Пока нет операций", 19, ink, true, Gravity.CENTER))
@@ -46,35 +43,58 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
     val box = put(panel().apply { pad(16, 16) }, top = 14)
     val content = this
     val breakdown = column()
+    lateinit var kinds: View
     fun render() {
         (content.parent as? ScrollView)?.let { scroll ->
             content.minimumHeight = scroll.height + scroll.scrollY
         }
         breakdown.removeAllViews()
-        if (statsBySubcategory) populateSubcategories(breakdown, report, subs, ::render)
+        kinds.visibility = if (statsProducts) View.GONE else View.VISIBLE
+        if (statsProducts) priceList(breakdown)
+        else if (statsBySubcategory) populateSubcategories(breakdown, report, subs, ::render)
         else populateBreakdown(breakdown, report, statsKind)
     }
-    val tabs = box.put(row())
+    val titles = listOf("Категории", "Подкатегории", "Товары")
+    val tabFont = label("", 15, ink, true).paint
+    val widest = titles.maxOf { tabFont.measureText(it) }
+    val tabs = box.put(object : LinearLayout(this@analytics) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = View.MeasureSpec.getSize(widthMeasureSpec)
+            // Keep leftover pixels outside the tabs so all three hit areas match exactly.
+            val extra = width % titles.size
+            setPadding(extra / 2, 0, extra - extra / 2, 0)
+            val available = (width / titles.size - 6.dp).coerceAtLeast(1)
+            val fit = (available / widest).coerceAtMost(1f)
+            val scale = maxOf(fit, minOf(0.8f, 13.dp / tabFont.textSize))
+            for (i in 0 until childCount) {
+                val title = (getChildAt(i) as LinearLayout).getChildAt(0) as TextView
+                title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, tabFont.textSize * scale)
+                title.textScaleX = fit / scale
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    })
     fun selectTab() {
         for (i in 0 until tabs.childCount) {
             val tab = tabs.getChildAt(i) as LinearLayout
-            tab.isSelected = (i == 1) == statsBySubcategory
+            tab.isSelected = i == (if (statsProducts) 2 else if (statsBySubcategory) 1 else 0)
             (tab.getChildAt(0) as TextView).setTextColor(if (tab.isSelected) blue else muted)
             tab.getChildAt(1).background = shape(if (tab.isSelected) blue else stroke, 2)
         }
     }
-    listOf("По категориям", "По подкатегориям").forEachIndexed { index, text ->
-        val tab = tabs.put(column(), 0, wrap, 1f)
-        tab.put(figure(text, 16, ink, Gravity.CENTER), fill, 36.dp)
+    titles.forEachIndexed { index, text ->
+        val tab = tabs.put(column(), 0, 48.dp, 1f)
+        tab.put(label(text, 15, ink, true, Gravity.CENTER).apply { maxLines = 1 }, fill, 0, 1f)
         tab.put(View(this@analytics), fill, 3.dp, top = 4)
         tab.tap {
+            statsProducts = index == 2
             statsBySubcategory = index == 1
             selectTab()
             render()
         }
     }
     selectTab()
-    box.put(segment(Kind.entries.map { it.title }, statsKind.ordinal) {
+    kinds = box.put(segment(Kind.entries.map { it.title }, statsKind.ordinal) {
         statsKind = Kind.entries[it]
         statsCategoryId = null
         statsSubcategory = null
@@ -122,7 +142,7 @@ private fun MainActivity.populateSubcategories(box: LinearLayout, report: Report
     val total = ranked.sumOf { it.amount }
     val summary = box.put(row(), top = 20)
     summary.put(label(if (selected == null) "Итого" else "По фильтру", 15, muted, true), wrap)
-    summary.put(figure(visible.sumOf { it.amount }.rubles(), 21, ink, Gravity.END), 0, wrap, 1f, left = 10)
+    summary.put(figure(amountText(visible.sumOf { it.amount }), 21, ink, Gravity.END), 0, wrap, 1f, left = 10)
     val byId = categories.associateBy { it.id }
     for ((index, item) in visible.withIndex()) {
         val share = item.amount.divide(total, MathContext.DECIMAL64)
@@ -144,7 +164,7 @@ private fun MainActivity.populateSubcategories(box: LinearLayout, report: Report
         val text = line.put(column(), 0, wrap, 1f, left = 10)
         val values = text.put(row())
         values.put(label(item.label, 15, ink, true), 0, wrap, 1.18f)
-        values.put(figure(item.amount.rubles(), 15, kind.color, Gravity.END), 0, wrap, 1f, left = 6)
+        values.put(figure(amountText(item.amount), 15, kind.color, Gravity.END), 0, wrap, 1f, left = 6)
         val details = text.put(row(), top = 7)
         val track = details.put(LinearLayout(this).apply {
             background = shape(stroke, 4)
@@ -163,51 +183,40 @@ private fun MainActivity.populateBreakdown(box: android.widget.LinearLayout, rep
     if (items.isEmpty()) {
         box.put(label("За этот период нет операций", 15, muted, false, Gravity.CENTER).apply { pad(0, 30) })
     } else {
-        val chart = box.put(FrameLayout(this), 188.dp, 188.dp, top = 22, align = Gravity.CENTER_HORIZONTAL)
+        val chart = box.put(FrameLayout(this), fill, 246.dp, top = 12, align = Gravity.CENTER_HORIZONTAL)
         val slices = items.mapIndexed { i, cat ->
             // Floating point is restricted to the geometry of the chart.
             val share = report.amounts.getValue(cat.id).divide(total, MathContext.DECIMAL64)
-            palette[i % palette.size] to share.toFloat()
+            val color = if (bankTheme && kind == Kind.INCOME && i < 3)
+                intArrayOf(0xff51c5dd.toInt(), 0xff57d6ba.toInt(), 0xff8be4d1.toInt())[i]
+            else palette[i % palette.size]
+            Slice(color, share.toFloat(), cat.icon)
         }
         chart.addView(Ring(this, slices), fill, fill)
         val center = column().apply {
             gravity = Gravity.CENTER
             put(label(kind.title, 14, muted, false, Gravity.CENTER))
-            put(figure(total.rubles(), 19, ink, Gravity.CENTER), top = 5)
+            put(figure(amountText(total), 19, ink, Gravity.CENTER), top = 5)
         }
-        chart.addView(center, FrameLayout.LayoutParams(134.dp, wrap, Gravity.CENTER))
+        chart.addView(center, FrameLayout.LayoutParams(110.dp, wrap, Gravity.CENTER))
         for ((i, cat) in items.withIndex()) {
             val value = report.amounts.getValue(cat.id)
-            box.divider(if (i == 0) 20 else 0)
+            if (!bankTheme) box.divider(if (i == 0) 20 else 0)
             val item = box.put(row().apply {
-                pad(2, 14)
+                if (bankTheme) {
+                    background = shape(tint(slices[i].color, 26), 24)
+                    setPadding(6.dp, 6.dp, 14.dp, 6.dp)
+                } else pad(2, 14)
                 tap { go(Page.HISTORY, cat) }
-            })
-            item.put(View(this).apply { background = shape(slices[i].first, 6) }, 10.dp, 10.dp)
-            item.put(label(cat.icon, 20), wrap, left = 10)
+            }, top = if (bankTheme) 8 else 0)
+            if (bankTheme) item.put(categoryBadge(slices[i]), 32.dp, 32.dp)
+            else {
+                item.put(View(this).apply { background = shape(slices[i].color, 6) }, 10.dp, 10.dp)
+                item.put(label(cat.icon, 20), wrap, left = 10)
+            }
             val suffix = if (cat.archived) " · архив" else ""
             item.put(label(cat.name + suffix, 15, ink, true), 0, wrap, 1.15f, left = 8)
-            item.put(figure(value.rubles(), 15, kind.color, Gravity.END), 0, wrap, 1f, left = 5)
-        }
-    }
-}
-
-private class Ring @JvmOverloads constructor(context: Context, slices: List<Pair<Int, Float>> = emptyList()) : View(context) {
-    private val bounds = RectF()
-    private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeWidth = 17.dp.toFloat()
-        style = Paint.Style.STROKE
-    }
-    private val arcs = slices.map { (color, fraction) -> color to fraction * 360f }
-    override fun onDraw(canvas: Canvas) {
-        val r = brush.strokeWidth / 2f + 1
-        bounds.set(r, r, width - r, height - r)
-        var start = -90f
-        for ((color, arc) in arcs) {
-            brush.color = color
-            val gap = if (arcs.size == 1) 0f else minOf(2.2f, arc / 3)
-            canvas.drawArc(bounds, start + gap / 2, arc - gap, false, brush)
-            start += arc
+            item.put(figure(amountText(value), 15, kind.color, Gravity.END), 0, wrap, 1f, left = 5)
         }
     }
 }
@@ -223,7 +232,7 @@ private fun MainActivity.yearTable(data: List<Totals>): View {
     val rows = listOf(listOf("Месяц", "Доход", "Расход", "Баланс")) +
         active.map { index ->
             val totals = data[index]
-            listOf(months[index], totals.income.rubles(), totals.expense.rubles(), totals.balance.rubles())
+            listOf(months[index], amountText(totals.income), amountText(totals.expense), amountText(totals.balance))
         }
     val paint = label("", 13, ink, true).paint
     val widths = (0..3).map { col ->
@@ -241,8 +250,9 @@ private fun MainActivity.yearTable(data: List<Totals>): View {
                 col == 2 -> coral
                 else -> ink
             }
-            line.put(label(value, 13, color, true, if (col == 0) Gravity.START else Gravity.END)
-                .apply { pad(7, 12) }, widths[col], wrap, 1f)
+            val cell = if (value == HIDDEN_AMOUNT) figure(value, 13, color, Gravity.END)
+                else label(value, 13, color, true, if (col == 0) Gravity.START else Gravity.END)
+            line.put(cell.apply { pad(7, 12) }, widths[col], wrap, 1f)
         }
         if (index in 1 until rows.lastIndex) content.divider()
     }

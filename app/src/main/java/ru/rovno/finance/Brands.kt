@@ -77,7 +77,8 @@ internal val restaurants = listOf(
 )
 internal fun String.key() = normalized().filter { it.isLetterOrDigit() }
 private val dining = setOf("кофеирестораны","кафеирестораны","рестораныикафе","кафе","кофе","рестораны","ресторан","кофейниирестораны","каферестораны","коферестораны")
-internal fun Category.isDining() = kind == Kind.EXPENSE && name.key() in dining
+internal fun String.isDiningName() = key() in dining
+internal fun Category.isDining() = kind == Kind.EXPENSE && name.isDiningName()
 private val storeNames = buildMap {
     for (store in stores + marketplaces + restaurants) {
         put(store.title.key(), store.logo)
@@ -108,12 +109,12 @@ internal fun Category.subOptions(current: String): List<String> {
 internal fun TextView.showCategory(category: Category, sub: String, enabled: Boolean, asTitle: Boolean) {
     val logo = category.storeLogo(sub, enabled)
     if (asTitle) {
-        text = if (logo == null) "${category.icon}  ${category.name}" else category.name
+        text = if (logo == null) context.styledEmoji("${category.icon}  ${category.name}", textSize) else category.name
         compoundDrawablePadding = 10.dp
         val symbol = logo?.let { context.getDrawable(it)?.apply { setBounds(0, 0, 30.dp, 30.dp) } }
         setCompoundDrawablesRelative(symbol, null, null, null)
     } else {
-        text = if (logo == null) category.icon else ""
-        background = if (logo == null) shape(tint(category.hue, 32), 24) else context.getDrawable(logo)
+        text = if (logo == null) context.styledEmoji(category.icon, textSize) else ""
+        background = if (logo == null) null else context.getDrawable(logo)
     }
 }

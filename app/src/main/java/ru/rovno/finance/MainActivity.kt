@@ -1,6 +1,9 @@
 package ru.rovno.finance
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.database.sqlite.SQLiteConstraintException
 import android.graphics.drawable.GradientDrawable
@@ -29,10 +32,49 @@ private data class ScreenData(
 )
 
 class MainActivity : Activity() {
+    internal lateinit var access: AppLock
+    internal val privacy by lazy { BalancePrivacy(this) }
+    internal val samples by lazy { TrainingPhotos(applicationContext) }
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) access.protect()
+        }
+    }
     private lateinit var ledger: Ledger
     internal val receipts = ReceiptFlow(this)
     internal var locationEditor: ExpenseLocation? = null
     private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var backgroundRoot: LinearLayout
+
+    internal fun applyAppearance(bank: Boolean) {
+        getPreferences(MODE_PRIVATE).edit().putBoolean("bankTheme", bank).apply()
+        Appearance.bank = bank
+        paintChrome()
+        val container = content.getChildAt(0) as? ScrollView
+        if (page == Page.SETTINGS && container != null) {
+            val child = settings()
+            container.removeAllViews()
+            container.addView(child, fill, wrap)
+            renderNav()
+        } else refresh(true)
+    }
+
+    internal fun changeStoreIcons(enabled: Boolean) {
+        preferences = preferences.copy(storeIcons = enabled)
+        query({ setStoreIcons(enabled) }, { refresh(true) }) {}
+    }
+
+    @Suppress("DEPRECATION")
+    private fun paintChrome() {
+        val dark = 0xff121212.toInt()
+        window.statusBarColor = if (bankTheme) dark else 0xff111a2b.toInt()
+        window.navigationBarColor = if (bankTheme) dark else 0xff0e121c.toInt()
+        if (bankTheme) backgroundRoot.setBackgroundColor(dark)
+        else backgroundRoot.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xff192a45.toInt(), 0xff101621.toInt(), 0xff0d111b.toInt()))
+        navigation.background = if (bankTheme) null else shape(0xff1a2231.toInt(), 25, stroke)
+    }
+
     private lateinit var content: FrameLayout
     private lateinit var navigation: LinearLayout
     private var revision = 0
@@ -45,10 +87,13 @@ class MainActivity : Activity() {
     internal var historyFilter = HistoryFilter()
         private set
     var statsKind = Kind.EXPENSE
+    internal var statsProducts = false
     internal var statsBySubcategory = false
     internal var statsCategoryId: Long? = null
     internal var statsSubcategory: String? = null
     internal var mapOpen = false
+    internal var resumed = false
+        private set
     internal var foregroundMaps = false
     internal var mapCategory: Long? = null
     internal var mapSub: String? = null
@@ -71,10 +116,10 @@ class MainActivity : Activity() {
             mapOpen = savedInstanceState.getBoolean("map") && page == Page.STATS
             period = Period(YearMonth.parse(savedInstanceState.getString("period")), savedInstanceState.getBoolean("year"))
         }
-        val root = column().apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xff192a45.toInt(), 0xff101621.toInt(), 0xff0d111b.toInt()))
-        }
+        Appearance.apple = getPreferences(MODE_PRIVATE).getBoolean("appleEmoji", false)
+        Appearance.bank = getPreferences(MODE_PRIVATE).getBoolean("bankTheme", false)
+        val root = column()
+        backgroundRoot = root
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { v, insets ->
@@ -85,19 +130,24 @@ class MainActivity : Activity() {
         }
         content = root.put(FrameLayout(this), fill, 0, 1f)
         navigation = root.put(row().apply {
-            background = shape(0xff1a2231.toInt(), 25, stroke)
             pad(5, 5)
         })
         (navigation.layoutParams as LinearLayout.LayoutParams).setMargins(12.dp, 4.dp, 12.dp, 10.dp)
+        paintChrome()
         setContentView(root)
-        refresh()
+        access = AppLock(this, root)
+        access.open()
+        samples.resumeUploads()
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     @Deprecated("Storage Access Framework callback")
     public override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (receipts.onResult(requestCode, resultCode, data)) return
-        if (resultCode == RESULT_OK) data?.data?.let { handleCsvFile(requestCode, it) }
+        access.afterUnlock {
+            if (!receipts.onResult(requestCode, resultCode, data) && resultCode == RESULT_OK)
+                data?.data?.let { handleCsvFile(requestCode, it) }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -110,11 +160,19 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        privacy.resume()
+        if (!access.blocking) resumeContent()
+    }
+
+    internal fun resumeContent() {
         foregroundMaps = true
         locationEditor?.resume()
     }
 
     override fun onPause() {
+        resumed = false
+        privacy.pause()
         foregroundMaps = false
         locationEditor?.pause()
         super.onPause()
@@ -125,7 +183,14 @@ class MainActivity : Activity() {
         if (requestCode == ExpenseLocation.REQUEST) locationEditor?.permissionChanged()
     }
 
+    override fun onStop() {
+        access.protect()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        unregisterReceiver(screenOff)
+        access.sheets.toList().forEach { it.dispose() }
         locationEditor?.pause()
         locationEditor = null
         receipts.destroy()
@@ -242,7 +307,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isSelected = active
                 pad(1, 7)
-                if (active) background = shape(0xff293c5c.toInt(), 20)
+                if (active && !bankTheme) background = shape(0xff293c5c.toInt(), 20)
                 put(icon(item.icon, color, 23), 23.dp, 23.dp)
                 put(figure(item.title, if (resources.configuration.screenWidthDp < 365) 9 else 10,
                     color, Gravity.CENTER).single(), top = 4)
@@ -261,6 +326,7 @@ class MainActivity : Activity() {
     @Deprecated("System back callback for API 26+")
     override fun onBackPressed() {
         when {
+            access.blocking -> access.back()
             page == Page.STATS && mapOpen -> go(Page.STATS)
             page == Page.HISTORY && historyFilter.query.isNotEmpty() -> openHistory(historyFilter.copy(query = ""))
             page == Page.HISTORY && (historyFilter.category != null || historyFilter.subcategory != null) -> go(previousPage)

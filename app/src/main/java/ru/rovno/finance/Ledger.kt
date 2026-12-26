@@ -33,7 +33,7 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
     buildList { while (moveToNext()) add(read()) }
 }
 
-class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 7) {
+class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 9) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
@@ -90,6 +90,14 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         db.createExpenseLocations()
         db.addManualPins()
         db.createTrips()
+        db.createItems()
+        createAnnualPlans(db)
+    }
+
+    private fun createAnnualPlans(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS annual_plan (
+            category_id INTEGER NOT NULL REFERENCES category(id) ON DELETE CASCADE,
+            year INTEGER NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(category_id, year))""")
     }
 
     private fun createPlanTable(db: SQLiteDatabase) {
@@ -99,6 +107,8 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 9) createAnnualPlans(db)
+        if (oldVersion < 8) db.createItems()
         if (oldVersion < 5) {
             val names = db.rawQuery("PRAGMA table_info(category)", null).readRows { getString(1) }
             for (name in listOf("custom_subs","debt")) if (name !in names)
@@ -178,34 +188,20 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         writableDatabase.delete("preset", "category_id=? AND amount=?", arrayOf(categoryId.toString(), amount.exact()))
     }
 
-    // Each change takes effect in its own month. A zero explicitly ends the plan.
+    // Monthly plans roll forward. Annual limits belong only to the selected calendar year.
     private fun plans(period: Period): Pair<Map<Long, BigDecimal>, Map<Long, BigDecimal>> {
         val monthly = mutableMapOf<Long, BigDecimal>()
+        readableDatabase.rawQuery("SELECT category_id, amount FROM category_plan WHERE since<=? ORDER BY since",
+            arrayOf(period.month.toString())).use {
+            while (it.moveToNext()) monthly[it.getLong(0)] = it.getString(1).toBigDecimal()
+        }
+        if (!period.yearMode) return monthly to monthly
         val annual = mutableMapOf<Long, BigDecimal>()
-        val end = period.month.withMonth(12)
-        val start = period.month.withMonth(1)
-        val changes = mutableMapOf<Long, MutableList<Pair<YearMonth, BigDecimal>>>()
-        readableDatabase.rawQuery("SELECT category_id, since, amount FROM category_plan WHERE since<=? ORDER BY since",
-            arrayOf(end.toString())).use {
-            while (it.moveToNext()) {
-                changes.getOrPut(it.getLong(0)) { mutableListOf() }
-                    .add(YearMonth.parse(it.getString(1)) to it.getString(2).toBigDecimal())
-            }
+        readableDatabase.rawQuery("SELECT category_id, amount FROM annual_plan WHERE year=?",
+            arrayOf(period.month.year.toString())).use {
+            while (it.moveToNext()) annual[it.getLong(0)] = it.getString(1).toBigDecimal()
         }
-        for ((id, history) in changes) {
-            var position = 0
-            var value = BigDecimal.ZERO
-            var sum = BigDecimal.ZERO
-            for (m in 1..12) {
-                val month = start.withMonth(m)
-                while (position < history.size && history[position].first <= month)
-                    value = history[position++].second
-                if (month == period.month) monthly[id] = value
-                sum += value
-            }
-            annual[id] = sum
-        }
-        return (if (period.yearMode) annual else monthly) to monthly
+        return annual to monthly
     }
 
     private fun Category.fields() = values("kind" to kind.name, "title" to name, "icon" to icon,
@@ -218,7 +214,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
 
     fun saveCategory(
         category: Category, since: YearMonth = YearMonth.now(), plan: BigDecimal? = null,
-        renames: List<Pair<String,String>> = emptyList()
+        renames: List<Pair<String,String>> = emptyList(), annual: Boolean = false
     ) = writableDatabase.atomic {
         require(category.name.isNotBlank() && category.icon.isNotBlank())
         val id = if (category.id == 0L) insertOrThrow("category", null, category.fields())
@@ -240,7 +236,12 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         }
         if (plan != null) {
             require(plan.signum() >= 0)
-            replaceOrThrow("category_plan", null, values("category_id" to id, "since" to since.toString(),
+            if (annual) {
+                if (plan.signum() == 0) delete("annual_plan", "category_id=? AND year=?",
+                    arrayOf(id.toString(), since.year.toString()))
+                else replaceOrThrow("annual_plan", null, values("category_id" to id, "year" to since.year.toLong(),
+                    "amount" to plan.exact()))
+            } else replaceOrThrow("category_plan", null, values("category_id" to id, "since" to since.toString(),
                 "amount" to plan.exact()))
         }
         id

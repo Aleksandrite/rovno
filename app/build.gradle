@@ -3,7 +3,14 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def privateConfig = new Properties()
+def localConfigFile = rootProject.file("private.properties")
+if (localConfigFile.isFile()) localConfigFile.withInputStream { privateConfig.load(it) }
+def receiverUrl = privateConfig.getProperty('receiverUrl','https://example.invalid')
+assert receiverUrl.startsWith('https://')
+
 android {
+    buildFeatures { buildConfig true }
     namespace 'ru.rovno.finance'
     compileSdk 35
 
@@ -11,11 +18,18 @@ android {
         applicationId 'ru.rovno.finance'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName '1.9'
+        buildConfigField 'String', 'RECEIVER_URL', groovy.json.JsonOutput.toJson(receiverUrl)
+        versionCode 18
+        versionName '1.9.8'
+        manifestPlaceholders = [appLabel: 'Ровно']
     }
 
     buildTypes {
+        parallel {
+            initWith debug
+            applicationIdSuffix '.parallel'
+            manifestPlaceholders = [appLabel: 'Ровно Тест']
+        }
         release {
             minifyEnabled true
             shrinkResources true

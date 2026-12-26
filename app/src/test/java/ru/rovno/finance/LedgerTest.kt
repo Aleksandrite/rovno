@@ -11,6 +11,43 @@ import java.time.YearMonth
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class LedgerTest {
+    @Test fun pricesUseReceiptTotalsAndKeepAliasesReversible() {
+        val db = ledger.writableDatabase
+        db.execSQL("DROP TABLE item_alias")
+        db.execSQL("DROP TABLE item")
+        db.version = 7
+        val title = "Молоко 3,2% 900 мл"
+        val alias = "МОЛОКО 3.2% 0,9Л"
+        val milk = Product(title, 2.toBigDecimal(), 100.toBigDecimal(), "169.98".toBigDecimal())
+        val entry = Entry(0, expense, milk.cost, date, "Магнит", products = listOf(milk))
+        val id = ledger.saveEntry(entry)
+        ledger.close()
+        ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
+        assertEquals(9, ledger.readableDatabase.version)
+        assertEquals(title.priceKey(), alias.priceKey())
+        assertNotEquals(title.priceKey(), "Молоко 2,5% 900 мл".priceKey())
+        assertEquals("кг", "Сыр 250 г".packageSize()!!.unit)
+        val point = ledger.priceItems().single().points.single()
+        assertEquals("84.99", point.price.toPlainString())
+        assertEquals("94.43", point.standard!!.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString())
+        assertFalse(point.stale(date.toLocalDate().plusDays(60)))
+        assertTrue(point.stale(date.toLocalDate().plusDays(61)))
+        val other = Product(alias, 1.toBigDecimal(), 80.toBigDecimal())
+        ledger.saveEntry(entry.copy(time=date.minusDays(1), amount=other.cost, products=listOf(other)))
+        val separate = ledger.priceItems()
+        assertEquals(2, separate.size)
+        ledger.regroup(separate, listOf(title, alias))
+        val group = ledger.priceItems().single()
+        assertEquals("80", ledger.previousPrice(title, id, date)?.toPlainString())
+        assertNull(ledger.previousPrice(title, id, date.minusDays(2)))
+        assertEquals("6.2", group.trendShop()!!.change()!!.toPlainString())
+        ledger.saveEntry(entry.copy(id=id, subcategory="Лента"))
+        assertNull(ledger.priceItems().single().trendShop())
+        ledger.regroup(listOf(group), listOf(title))
+        assertEquals(2, ledger.priceItems().size)
+        ledger.deleteEntry(id)
+        assertEquals(alias, ledger.priceItems().single().title)
+    }
     private lateinit var ledger: Ledger
     private val period = Period(YearMonth.of(2026, 12))
     private val date = LocalDateTime.of(2026, 12, 31, 23, 59)
@@ -92,6 +129,17 @@ class LedgerTest {
         assertEquals("250", ledger.report(period).closing.balance.exact())
     }
 
+    @Test fun migrateMonthlyPlansToIndependentYears() {
+        ledger.saveCategory(expense, period.month, 1000.toBigDecimal())
+        ledger.writableDatabase.execSQL("DROP TABLE annual_plan")
+        ledger.writableDatabase.version = 8
+        ledger.close()
+        ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
+        assertEquals(1000.toBigDecimal(), ledger.report(period).plans[expense.id])
+        assertTrue(ledger.report(period.copy(yearMode = true)).plans.isEmpty())
+        assertEquals(9, ledger.readableDatabase.version)
+    }
+
     @Test fun planStartsAtSelectionAndCanBeCleared() {
         val nov = period.shift(-1)
         val a = "200.004".toBigDecimal()
@@ -100,7 +148,14 @@ class LedgerTest {
         ledger.saveCategory(expense, period.month, b)
         assertEquals(a, ledger.report(nov).plans[expense.id])
         assertEquals(b, ledger.report(period.shift(1)).plans[expense.id])
-        assertEquals(a + b, ledger.report(period.copy(yearMode = true)).plans[expense.id])
+        val year = period.copy(yearMode = true)
+        assertNull(ledger.report(year).plans[expense.id])
+        ledger.saveCategory(expense, period.month, a + b, annual = true)
+        assertEquals(a + b, ledger.report(year).plans[expense.id])
+        assertEquals(b, ledger.report(period).plans[expense.id])
+        assertNull(ledger.report(year.shift(1)).plans[expense.id])
+        ledger.saveCategory(expense, period.month, java.math.BigDecimal.ZERO, annual = true)
+        assertNull(ledger.report(year).plans[expense.id])
         ledger.saveCategory(expense, period.shift(1).month, java.math.BigDecimal.ZERO)
         assertEquals("0", ledger.report(period.shift(2)).plans.getValue(expense.id).exact())
         assertEquals(b, ledger.report(period).plans[expense.id])
@@ -136,7 +191,7 @@ class LedgerTest {
         ledger.writableDatabase.version = 5
         ledger.close()
         ledger = Ledger(ctx, "test.db")
-        assertEquals(7, ledger.readableDatabase.version)
+        assertEquals(9, ledger.readableDatabase.version)
         assertTrue(ledger.preferences().expenseLocations)
         assertFalse(ledger.preferences().storeIcons)
         assertNull(ledger.history().single().geotag)
@@ -204,7 +259,7 @@ class LedgerTest {
         ledger.writableDatabase.version = 3
         ledger.close()
         ledger = Ledger(ctx, "test.db")
-        assertEquals(7, ledger.readableDatabase.version)
+        assertEquals(9, ledger.readableDatabase.version)
         assertEquals(1, ledger.categories().count { it.name.isMarketName() })
         assertEquals(listOf(product), ledger.products(id))
         val line = product.copy(receiptCost = "217.409".toBigDecimal())
@@ -239,7 +294,7 @@ class LedgerTest {
         assertEquals(cardId, ledger.preferences().defaultId)
         assertFalse(ledger.preferences().requireWord)
         assertEquals("0.123456", ledger.report(period).closing.expense.exact())
-        assertEquals(7, ledger.readableDatabase.version)
+        assertEquals(9, ledger.readableDatabase.version)
         assertTrue(ledger.categories().any { it.name.isMarketName() })
         assertTrue(ledger.preferences().storeIcons)
         assertEquals(listOf("40","50","55"),ledger.presets(ledger.categories().first { it.name=="Транспорт" }.id).map { it.exact() })

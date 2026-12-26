@@ -27,7 +27,7 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
         choice.option("Я взял в долг", R.drawable.ic_in) { debtEditor(Kind.INCOME) }
         choice.option("Я дал в долг", R.drawable.ic_out) { debtEditor(Kind.EXPENSE) }
         choice.show()
-    }), 40.dp, 40.dp)
+    }), 40.dp, 40.dp, left = 16)
     val today = LocalDate.now()
     val summary = put(row(),top = 20)
     fun total(borrowed: Boolean) {
@@ -40,7 +40,7 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
         val top = tile.put(row())
         top.put(icon(if (borrowed) R.drawable.ic_out else R.drawable.ic_in,color,18),18.dp,18.dp)
         top.put(label(if (borrowed) "Я должен" else "Мне должны",14,color,true),0,wrap,1f,left = 6)
-        tile.put(figure(open.sumOf { it.remaining }.rubles(),23,ink),top=10)
+        tile.put(figure(amountText(open.sumOf { it.remaining }),23,ink),top=10)
         val late = open.count { it.overdue(today) }
         tile.put(label(if (late>0) "Просрочено · $late" else "Активных · ${open.size}",12,
             if (late>0) coral else muted),top=7)
@@ -82,9 +82,9 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
             title.put(label(debt.person,17,ink,true).single())
             title.put(label(if (debt.borrowed) "Взял в долг" else "Дал в долг",13,muted),top=4)
             val amount = row.put(column(),0,wrap,1f,left=6)
-            amount.put(figure((if (debt.closed) debt.first.amount else debt.remaining).rubles(),18,color,Gravity.END))
+            amount.put(figure(amountText(if (debt.closed) debt.first.amount else debt.remaining),18,color,Gravity.END))
             if (debt.paid.signum()>0 && !debt.closed)
-                amount.put(figure("из ${debt.first.amount.rubles()}",13,muted,Gravity.END),top=4)
+                amount.put(figure("из ${amountText(debt.first.amount)}",13,muted,Gravity.END),top=4)
             tile.divider(13)
             val foot=tile.put(row(),top=11)
             val tone = if (debt.overdue(today)) coral else blue
@@ -168,7 +168,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
     sheet.caption("Дата и время операции")
     fun datePicker(day: LocalDate, change: (LocalDate) -> Unit) {
         DatePickerDialog(this,{ _,year,m,d -> change(LocalDate.of(year,m+1,d)) },
-            day.year,day.monthValue-1,day.dayOfMonth).show()
+            day.year,day.monthValue-1,day.dayOfMonth).also { showPicker(it) }
     }
     val dates = body.put(row(),top=6)
     lateinit var dateLabel: TextView
@@ -189,7 +189,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
         TimePickerDialog(this,{ _,hr,min ->
             at=at.withHour(hr).withMinute(min).withSecond(0)
             timeLabel.text=at.format(clockFormat)
-        },at.hour,at.minute,true).show()
+        },at.hour,at.minute,true).also { showPicker(it) }
     }
     timeLabel=time.second
     dates.put(time.first,0,wrap,1f,left=8)
