@@ -52,10 +52,24 @@ class ScreensTest {
                 waitForReply()
             }
             assertNull(dialogRoot.find("Отправить · Своя сумма"))
-            ui.idleFor(Duration.ofMillis(600))
-            assertNotNull(dialogRoot.find("Балансирующий печатает"))
-            assertNull(dialogRoot.find("Отправить · Своя сумма"))
+            // Robolectric can advance past the entire typing pause during the opening animation.
+            // Observe the actual child order instead of sampling one instant on its virtual clock.
+            val body=host.access.sheets.last().body
+            val events=mutableListOf<String>()
+            body.setOnHierarchyChangeListener(object:ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent:View,child:View) {
+                    when(child.contentDescription?.toString()) {
+                        "Балансирующий печатает" -> events.add("typing")
+                        "Отправить · Своя сумма" -> events.add("controls")
+                    }
+                }
+                override fun onChildViewRemoved(parent:View,child:View) {
+                    if(child.contentDescription=="Балансирующий печатает") events.add("done")
+                }
+            })
             waitForReply()
+            body.setOnHierarchyChangeListener(null)
+            assertEquals(listOf("typing","done","controls"),events)
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("4\u00a0343.85\u00a0₽") })
             capture(dialogRoot,"budget-narrow",320,760)
             send("Лимит — 89 260.9 ₽")
@@ -75,7 +89,9 @@ class ScreensTest {
             assertNotNull(dialogRoot.find("Красиво сэкономили 👏"))
             assertNotNull(dialogRoot.find("Планируете крупную покупку, которую ещё не учли?"))
             val scroll=dialogRoot.all().filterIsInstance<ScrollView>().first()
-            assertTrue(scroll.scrollY+scroll.height>=scroll.getChildAt(0).height)
+            // ScrollView normally advances the scroller in the draw pass.
+            repeat(20) { ui.idleFor(Duration.ofMillis(20)); scroll.computeScroll() }
+            assertTrue("Scroll ${scroll.scrollY} height ${scroll.height} content ${scroll.getChildAt(0).height}", scroll.scrollY+scroll.height>=scroll.getChildAt(0).height)
             capture(dialogRoot,"budget-week",320,760)
             send("Да, планирую")
             assertNotNull(dialogRoot.find("Отправить · Оставлю 9 716.92 ₽"))
@@ -1117,7 +1133,7 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("30 000 ₽"))
         dialogRoot.click("Закрыть")
         root.click("Настройки")
-        await { root.find("Ровно · Версия 2.1.8")!=null }
+        await { root.find("Ровно · Версия 2.1.9")!=null }
         controller.pause().stop().destroy()
     }
 

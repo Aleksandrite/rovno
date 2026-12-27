@@ -1,0 +1,39 @@
+name: Rovno 2.1.9 release
+on:
+  push:
+    branches: ['codex/release-2.1.9']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble release
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon :app:assembleRelease
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk Rovno-2.1.9-unsigned.apk
+          "$tools/aapt" dump badging Rovno-2.1.9-unsigned.apk > "$RUNNER_TEMP/package.txt"
+          grep "^package: name='ru.rovno.finance' versionCode='37' versionName='2.1.9'" "$RUNNER_TEMP/package.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/package.txt"; then exit 1; fi
+          "$tools/zipalign" -c 4 Rovno-2.1.9-unsigned.apk
+          sha256sum Rovno-2.1.9-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rovno-2.1.9-unsigned
+          path: Rovno-2.1.9-unsigned.apk
+          retention-days: 7
+          if-no-files-found: error
+      - name: Check forecasts
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon :app:testDebugUnitTest --tests '*orecast*' || {
+            grep -A8 '<failure ' app/build/test-results/testDebugUnitTest/*.xml | cut -c1-1200
+            exit 1
+          }
