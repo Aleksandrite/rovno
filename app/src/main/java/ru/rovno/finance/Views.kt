@@ -243,7 +243,7 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
     }
 }
 
-internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal, private val progress: Int) :
+internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal, private val progress: Int, expense:Boolean=true) :
     android.graphics.drawable.Drawable() {
     private val width = 3.dp.toFloat()
     private val rect = RectF()
@@ -252,6 +252,7 @@ internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal,
         strokeCap = Paint.Cap.ROUND
         style = Paint.Style.STROKE
     }
+    private val laps = if(expense && plan.signum()>0) value.divide(plan,java.math.MathContext.DECIMAL64).toFloat() else 0f
     internal val sweep = when {
         plan.signum() == 0 || value.signum() == 0 -> 0f
         value >= plan -> 360f
@@ -264,7 +265,9 @@ internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal,
     override fun draw(canvas: Canvas) {
         brush.color = if (bankTheme) 0xff404043.toInt() else 0xff354053.toInt()
         canvas.drawOval(rect, brush)
-        if (sweep > 0) {
+        if(laps>1f) {
+            canvas.progressLaps(rect,brush,laps,progress,0xfff34148.toInt(),0xffa00e28.toInt())
+        } else if (sweep > 0) {
             brush.color = progress
             canvas.drawArc(rect, -90f, sweep, false, brush)
         }
@@ -273,4 +276,34 @@ internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal,
     override fun setColorFilter(filter: ColorFilter?) { brush.colorFilter = filter }
     @Deprecated("No opacity optimization")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+// Only the drawn arc saturates. Completed laps remain underneath the next arc.
+internal fun Canvas.progressLaps(bounds:RectF, paint:Paint, ratio:Float, first:Int, second:Int, third:Int) {
+    val laps=ratio.coerceIn(0f,3f)
+    val base=when {
+        laps>=3f -> third
+        laps>=2f -> second
+        else -> first
+    }
+    paint.shader=null
+    paint.color=base
+    if(laps<=1f) {
+        if(laps>0f) drawArc(bounds,-90f,360f*laps,false,paint)
+        return
+    }
+    val part=laps-laps.toInt()
+    if(part>0f) {
+        // One closed stroke, with the same colour on both sides of twelve o'clock.
+        // The narrow transition at the moving end marks the actual progress.
+        val next=if(laps<2f) second else third
+        val edge=minOf(.004f,part/10f,(1f-part)/3f)
+        paint.shader=SweepGradient(bounds.centerX(),bounds.centerY(),
+            intArrayOf(base,next,next,base,base),
+            floatArrayOf(0f,part*.83f,part-edge,part+edge,1f)).apply {
+            setLocalMatrix(Matrix().apply { setRotate(-90f,bounds.centerX(),bounds.centerY()) })
+        }
+    }
+    drawOval(bounds,paint)
+    paint.shader=null
 }

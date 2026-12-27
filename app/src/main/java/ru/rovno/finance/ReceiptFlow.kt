@@ -47,14 +47,18 @@ internal class ReceiptFlow(private val host: MainActivity) {
                     clipData = ClipData.newRawUri("Чек", output)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 }
-            } else Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "image/*"
+            } else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+            } else Intent(Intent.ACTION_PICK).setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+            try {
+                host.startActivityForResult(intent, if (camera) CAMERA else IMAGE)
+            } catch (missing: android.content.ActivityNotFoundException) {
+                if (camera) throw missing
+                host.startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), IMAGE)
             }
-            host.startActivityForResult(intent, if (camera) CAMERA else IMAGE)
         } catch (_: Exception) {
             discard()
-            host.message(if (camera) "Камера недоступна. Выберите готовый снимок." else "Не удалось открыть список файлов")
+            host.message(if (camera) "Камера недоступна. Выберите готовый снимок." else "Не удалось открыть галерею")
         }
     }
 

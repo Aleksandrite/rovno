@@ -35,6 +35,331 @@ import java.time.LocalDateTime
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
 class ScreensTest {
+    @Test fun recoveryKeyConfirmation() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val key=keyText(ByteArray(32){ it.toByte() })
+        var done=false
+        host.recoveryDialog(key) { done=true }
+        val confirm=dialogRoot.find("Я сохранил ключ")!!
+        assertFalse(confirm.isEnabled)
+        assertNotNull(dialogRoot.find(key.takeLast(6)))
+        dialogRoot.click("Скопировать ключ")
+        assertEquals(key,host.getSystemService(android.content.ClipboardManager::class.java)
+            .primaryClip!!.getItemAt(0).text.toString())
+        val field=dialogRoot.all().filterIsInstance<EditText>().first()
+        field.setText("000000")
+        assertFalse(confirm.isEnabled)
+        field.setText(key.takeLast(6))
+        assertTrue(confirm.isEnabled)
+        dialogRoot.click("Я сохранил ключ")
+        assertTrue(done)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun balanceDecorations() {
+        for((amount,expected) in listOf("-1" to Decoration.WEB, "9999.99" to Decoration.WEB,
+            "10000" to Decoration.COINS,"49999.99" to Decoration.COINS,"50000" to Decoration.CROWN,
+            "59999.99" to Decoration.CROWN,"60000" to Decoration.DIAMONDS)) {
+            assertEquals(expected,decoration(amount.toBigDecimal(),true,false))
+            assertEquals(Decoration.NONE,decoration(amount.toBigDecimal(),true,true))
+            assertEquals(Decoration.NONE,decoration(amount.toBigDecimal(),false,false))
+        }
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            db.saveCard(Card(0,"Тинькофф","6170"),true)
+            val cat=db.categories().first { it.kind==Kind.INCOME }
+            db.saveEntry(Entry(0,cat,"160730.76".toBigDecimal(),LocalDateTime.now()))
+            for((n,style) in listOf(115 to Design.BAG,110 to Design.CHEST,105 to Design.PIG)) {
+                db.deposit(db.addGoal(style.title,"100",style),n.toString())
+            }
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        fun level()=root.all().filterIsInstance<BalanceFrame>().firstOrNull()?.level
+        await { level()==Decoration.DIAMONDS }
+        capture(root,"wealth")
+        Appearance.apple=true
+        root.invalidate()
+        capture(root,"wealth-apple")
+        Appearance.apple=false
+        root.click("Скрыть суммы")
+        await { level()==Decoration.NONE }
+        root.click("Показать суммы")
+        await { level()==Decoration.DIAMONDS }
+        root.click("Настройки")
+        await { root.find("Визуализация накоплений")!=null }
+        val toggle=root.find("Визуализация накоплений") as android.widget.Switch
+        assertTrue(toggle.isChecked)
+        toggle.performClick()
+        assertFalse(toggle.isChecked)
+        assertFalse(controller.get().showDecor)
+        root.click("Финансы")
+        await { level()==Decoration.NONE }
+        root.click("Цели")
+        await { root.find("105%")!=null }
+        capture(root,"coin-order")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun noSeamAtTwelve() {
+        for(ratio in listOf(2.6f,8234.56f/3000f)) {
+            val bitmap=Bitmap.createBitmap(240,240,Bitmap.Config.ARGB_8888)
+            val brush=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style=android.graphics.Paint.Style.STROKE
+                strokeWidth=24f
+                strokeCap=android.graphics.Paint.Cap.ROUND
+            }
+            Canvas(bitmap).progressLaps(android.graphics.RectF(30f,30f,210f,210f),brush,ratio,
+                0xff888888.toInt(),0xffeeeeee.toInt(),0xff333333.toInt())
+            val before=android.graphics.Color.red(bitmap.getPixel(116,30))
+            val after=android.graphics.Color.red(bitmap.getPixel(124,30))
+            assertTrue(before>220 && kotlin.math.abs(after-before)<10)
+            assertTrue(android.graphics.Color.red(bitmap.getPixel(120,210))<130)
+        }
+    }
+
+    @Test fun extraLaps() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            for(n in listOf(325,150,260)) {
+                db.deposit(db.addGoal("Цель $n","100",Design.CIRCLE),n.toString())
+            }
+            val cat=db.categories().first { it.name=="Кафе" }
+            db.saveCategory(cat,java.time.YearMonth.now(),3000.toBigDecimal())
+            db.saveEntry(Entry(0,cat,"8234.56".toBigDecimal(),LocalDateTime.now()))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки")!=null }
+        capture(root,"extra-limit")
+        root.click("Цели")
+        await { root.find("325%")!=null }
+        capture(root,"extra-laps")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun statusBarMatchesDrawerAfterScrollingBack() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.content.parent as ViewGroup
+        await { root.find("Уведомления")!=null }
+        root.setPadding(0,32.dp,0,0)
+        val exact=View.MeasureSpec.EXACTLY
+        root.measure(View.MeasureSpec.makeMeasureSpec(393.dp,exact),View.MeasureSpec.makeMeasureSpec(480.dp,exact))
+        root.layout(0,0,393.dp,480.dp)
+        val scroll=host.content.getChildAt(0) as ScrollView
+        val image=Bitmap.createBitmap(root.width,root.height,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(image)
+        repeat(2) {
+            scroll.scrollTo(0,200.dp)
+            assertTrue(scroll.scrollY>48.dp)
+            root.draw(canvas)
+            assertNotEquals(noticeTint,image.getPixel(60.dp,15.dp))
+            scroll.scrollTo(0,0)
+            root.draw(canvas)
+            assertEquals(noticeTint,image.getPixel(60.dp,15.dp))
+            assertEquals(noticeTint,image.getPixel(60.dp,48.dp))
+        }
+        image.recycle()
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun emptyInboxAndAccountDeposit() {
+        val ctx=RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            val g=db.addGoal("Дом","100")
+            db.deposit(g,"280")
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Уведомления")!=null }
+        root.click("Уведомления")
+        ui.idleFor(Duration.ofMillis(320))
+        assertNotNull(root.find("Здесь пока ничего нет"))
+        capture(root,"empty-notices")
+        root.click("Закрыть")
+        await { root.find("Покупки")!=null }
+        root.click("Цели")
+        await { root.find("Пополнить")!=null }
+        capture(root,"pile")
+        root.click("Пополнить")
+        dialogRoot.click("Со счёта")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("20")
+        capture(dialogRoot,"transfer-goal")
+        dialogRoot.click("Перевести на цель")
+        await { root.find("300%")!=null }
+        root.openHistoryCard()
+        await { root.find("На цель «Дом»")!=null }
+        capture(root,"transfer-entry")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun dragPinnedGoals() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            db.togglePin(db.addGoal("Дом","100"))
+            db.togglePin(db.addGoal("Море","100"))
+            db.addGoal("Авто","100")
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки")!=null }
+        root.click("Цели")
+        await { root.find("Море")!=null }
+        capture(root,"pinned")
+        val box=root.find("Море")!!.parent.parent as View
+        val list=box.parent as ViewGroup
+        assertSame(box,list.getChildAt(0))
+        val now=SystemClock.uptimeMillis()
+        fun touch(action:Int,y:Float) {
+            val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,30f,y,0)
+            box.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN,30f)
+        assertTrue(box.performLongClick())
+        touch(MotionEvent.ACTION_MOVE,box.height+35f)
+        touch(MotionEvent.ACTION_UP,box.height+35f)
+        ui.idleFor(Duration.ofMillis(320))
+        assertSame(box,list.getChildAt(1))
+        root.click("Финансы")
+        await { root.find("Покупки")!=null }
+        root.click("Цели")
+        await { root.all().any { it is GoalOrder } }
+        val order=root.all().filterIsInstance<GoalOrder>().single()
+        assertNotNull(order.getChildAt(0).find("Дом"))
+        assertNotNull(order.getChildAt(2).find("Авто"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun goalFlow() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки")!=null }
+        root.click("Цели")
+        await { root.find("Добавить цель")!=null }
+        assertNull(root.find("История"))
+        root.click("Добавить цель")
+        val fields=dialogRoot.all().filterIsInstance<EditText>().toList()
+        fields[0].setText("Путешествие")
+        fields[1].setText("50000")
+        fields[2].setText("На билеты и жильё")
+        assertNotNull(dialogRoot.find("Калькулятор"))
+        capture(dialogRoot,"picker-first")
+        fun swipePicker() {
+            assertNull(dialogRoot.find("Следующий дизайн"))
+            assertNull(dialogRoot.find("Предыдущий дизайн"))
+            val track=dialogRoot.find("Свинка")!!.parent.parent as View
+            val now=SystemClock.uptimeMillis()
+            for((action,x) in listOf(MotionEvent.ACTION_DOWN to 130, MotionEvent.ACTION_MOVE to 30, MotionEvent.ACTION_UP to 30)) {
+                val event=MotionEvent.obtain(now,now,action,x.dp.toFloat(),30f,0)
+                track.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            ui.idleFor(Duration.ofMillis(250))
+        }
+        swipePicker()
+        capture(dialogRoot,"goal-design")
+        dialogRoot.click("Создать цель")
+        await { root.find("Путешествие")!=null }
+        root.click("Пополнить")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("30000")
+        dialogRoot.click("Отложить")
+        await { root.find("60%")!=null }
+        assertNotNull(root.find("На билеты и жильё"))
+        assertNotNull(root.find("Сундук"))
+        capture(root,"goals")
+        for(style in listOf("Мешок","Круг","Свинка")) {
+            root.click("Изменить цель · Путешествие")
+            val note=dialogRoot.all().filterIsInstance<EditText>().first { it.hint=="Комментарий" }
+            note.setText("Поездка летом")
+            capture(dialogRoot,"edit-picker")
+            val picker=dialogRoot.find("Свинка")!!.parent.parent as View
+            val now=SystemClock.uptimeMillis()
+            for(action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event=MotionEvent.obtain(now,now,action,picker.width*.92f,30f,0)
+                picker.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            ui.idleFor(Duration.ofMillis(250))
+            dialogRoot.click("Сохранить")
+            await { dialogRootOrNull()==null && root.find(style)!=null }
+            assertNotNull(root.find("60%"))
+            assertNotNull(root.find("Поездка летом"))
+            capture(root,"goal-"+Design.entries.first { it.title==style }.name)
+        }
+        root.click("Закрепить · Путешествие")
+        await { root.find("Открепить · Путешествие")!=null }
+        root.click("Пополнить")
+        assertNotNull(dialogRoot.find("Калькулятор"))
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("40000")
+        dialogRoot.click("Отложить")
+        await { root.find("140%")!=null }
+        capture(root,"extra-coins")
+        root.click("Пополнения · Путешествие")
+        assertNotNull(dialogRoot.find("30 000 ₽"))
+        dialogRoot.click("Закрыть")
+        root.click("Настройки")
+        await { root.find("Ровно · Версия 2.0.5")!=null }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun noticeKeepsAmountTogether() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val cat=db.categories().first { it.debt && it.kind==Kind.EXPENSE }
+            db.saveDebtMovement(Entry(0,cat,1000.toBigDecimal(),LocalDateTime.now()),"Александр Спирин",java.time.LocalDate.now().plusDays(1))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("1 новое уведомление")!=null }
+        root.click("1 новое уведомление")
+        ui.idleFor(Duration.ofMillis(320))
+        capture(root,"notice-amount")
+        val detail=root.all().filterIsInstance<TextView>().first { it.text.contains("Спирин") }
+        assertEquals(1,detail.lineCount)
+        assertTrue(detail.text.endsWith("1\u00a0000\u00a0₽"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun inboxRoutesToBackupAndDebt() {
+        val ctx=RuntimeEnvironment.getApplication()
+        ctx.copies.edit().putLong("since",System.currentTimeMillis()-DAY_MS-500).commit()
+        Ledger(ctx).use { db ->
+            val cat=db.categories().first { it.debt && it.kind==Kind.EXPENSE }
+            db.saveDebtMovement(Entry(0,cat,300.toBigDecimal(),LocalDateTime.now()),"Анна",java.time.LocalDate.now())
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("2 новых уведомления")!=null }
+        capture(root,"inbox-strip")
+        root.click("2 новых уведомления")
+        await { root.find("Сохраните данные")!=null }
+        ui.idleFor(Duration.ofMillis(300))
+        capture(root,"inbox")
+        root.click("Сохраните данные")
+        await { root.find("Создать копию")!=null }
+        capture(root,"backup")
+        root.click("Финансы")
+        await { root.find("Уведомления")!=null }
+        val strip=root.find("Уведомления")!!.parent as View
+        val start=SystemClock.uptimeMillis()
+        fun drag(action:Int,y:Int) {
+            val event=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,40f,y.dp.toFloat(),0)
+            strip.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        drag(MotionEvent.ACTION_DOWN,8)
+        drag(MotionEvent.ACTION_MOVE,60)
+        val layer=controller.get().content.getChildAt(1)
+        assertTrue(layer.translationY<0 && layer.translationY > -controller.get().content.height)
+        drag(MotionEvent.ACTION_UP,70)
+        ui.idleFor(Duration.ofMillis(320))
+        assertTrue(controller.get().noticesOpen)
+        await { root.find("Забрать долг")!=null }
+        root.click("Забрать долг")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Анна")!=null }
+        dialogRoot.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
     @Test fun switchAppearanceAndShowRing() {
         Ledger(RuntimeEnvironment.getApplication()).use { db ->
             val cats = db.categories()
@@ -49,7 +374,7 @@ class ScreensTest {
         assertFalse(bankTheme)
         assertNull(root.find("История операций"))
         root.click("Настройки")
-        await { root.find("Т-Банк") != null }
+        await { root.find("Тёмная") != null }
         val settingsScroll = root.all().filterIsInstance<ScrollView>().first()
         settingsScroll.scrollTo(0, 360.dp)
         val position = settingsScroll.scrollY
@@ -57,7 +382,7 @@ class ScreensTest {
         repeat(3) {
             (root.find("Значки магазинов") as android.widget.Switch).performClick()
             assertFalse(host.preferences.storeIcons)
-            root.click("Т-Банк")
+            root.click("Тёмная")
             (root.find("Значки магазинов") as android.widget.Switch).performClick()
             assertTrue(host.preferences.storeIcons)
             root.click("Ровно")
@@ -74,9 +399,9 @@ class ScreensTest {
             root.click("Apple")
             assertTrue(host.styledEmoji("🛒", 32f) is android.text.Spanned)
         }
-        val old = root.find("Т-Банк")
-        root.click("Т-Банк")
-        await { root.find("Т-Банк") !== old && root.find("Т-Банк")?.isSelected == true }
+        val old = root.find("Тёмная")
+        root.click("Тёмная")
+        await { root.find("Тёмная") !== old && root.find("Тёмная")?.isSelected == true }
         root.all().filterIsInstance<ScrollView>().first().scrollTo(0, 360.dp)
         capture(root,"bank-theme")
         root.click("Финансы")
@@ -89,7 +414,7 @@ class ScreensTest {
         val scroll = root.all().filterIsInstance<ScrollView>().first()
         scroll.scrollTo(0, 330.dp)
         capture(root,"bank-ring")
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Поиск в истории") != null }
         capture(root,"bank-history")
         controller.pause().stop().destroy()
@@ -170,7 +495,7 @@ class ScreensTest {
         fresh.pause().stop().destroy()
     }
 
-    @Test fun accelerometerOnlyConceals() {
+    @Test fun accelerometerTogglesOncePerFlip() {
         val sensors = accelerometer()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val host = controller.get()
@@ -189,10 +514,15 @@ class ScreensTest {
         assertFalse(host.privacy.hidden)
         move(500000020L, -9.81f)
         await { root.find("Показать суммы") != null }
-        move(1200000020L, 9.81f)
+        move(1100000020L, -9.81f)
+        move(1700000020L, -9.81f)
         assertTrue(host.privacy.hidden)
-        assertFalse(sensors.hasListener(host.privacy))
-        root.click("Показать суммы")
+        move(1800000020L, 9.81f)
+        assertTrue(host.privacy.hidden)
+        move(2000000020L, -9.81f)
+        move(2500000020L, -9.81f)
+        await { root.find("Скрыть суммы") != null }
+        assertFalse(host.privacy.hidden)
         assertTrue(sensors.hasListener(host.privacy))
         controller.pause().stop()
         assertFalse(sensors.hasListener(host.privacy))
@@ -218,7 +548,7 @@ class ScreensTest {
         capture(root,"hidden-balance")
         assertNull(root.find("355 ₽"))
         assertNotNull(root.find("•••• ₽"))
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Поиск в истории") != null }
         assertNotNull(root.find("Показать суммы"))
         root.click("Аналитика")
@@ -258,7 +588,7 @@ class ScreensTest {
             val value = panel.find(balance.rubles()) as TextView
             assertEquals(1,value.lineCount)
             assertTrue(value.paint.measureText(value.text.toString()) <= value.width)
-            assertNull(panel.find("История операций"))
+            assertNotNull(panel.find("История"))
             assertNotNull(panel.find("Скрыть суммы"))
         }
         root.click("Скрыть суммы")
@@ -385,7 +715,7 @@ class ScreensTest {
         await { dialogRootOrNull() != null && dialogRoot.find("Йогурт") != null }
         checkIcons(dialogRoot)
         dialogRoot.click("Закрыть")
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Поиск в истории") != null && root.find("Магнит") != null }
         root.click("Магнит")
         await { dialogRootOrNull() != null && dialogRoot.find("Творожок") != null }
@@ -470,7 +800,7 @@ class ScreensTest {
         dialogRoot.click("Отделить")
         await { dialogRootOrNull() != null && dialogRoot.find("Похожий товар · $alias") != null }
         dialogRoot.click("Закрыть")
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Пятёрочка") != null }
         root.click("Пятёрочка")
         await { dialogRootOrNull() != null && dialogRoot.find(milk) != null }
@@ -491,7 +821,7 @@ class ScreensTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val root = controller.get().findViewById<View>(android.R.id.content)
         await { root.find("Кафе") != null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Яблонька") != null }
         capture(root, "history-width")
         val list = root.all().filterIsInstance<ListView>().single()
@@ -524,6 +854,13 @@ class ScreensTest {
     }
     private fun View.find(text: String): View? = all().firstOrNull {
         (it is TextView && it.text.toString() == text) || it.contentDescription == text
+    }
+    private fun View.openHistoryCard() {
+        if(find("История")==null) {
+            click("Финансы")
+            await { find("История")!=null }
+        }
+        click("История")
     }
     private fun View.click(text: String) {
         var v = checkNotNull(find(text)) { "No '$text'" }
@@ -666,7 +1003,7 @@ class ScreensTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val root = controller.get().findViewById<View>(android.R.id.content)
         await { root.find("Покупки") != null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Сегодня") != null }
         fun current() = root.findViewById<ListView>(android.R.id.list)
         val list = current()
@@ -711,7 +1048,7 @@ class ScreensTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val root = controller.get().findViewById<View>(android.R.id.content)
         await { root.find("Покупки") != null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Сегодня") != null }
         val list = root.all().filterIsInstance<ListView>().single()
         fun row(index: Int) = list.getChildAt(index).all().filterIsInstance<SwipeRow>().single()
@@ -852,7 +1189,7 @@ class ScreensTest {
             assertNull(dialogRoot.find(extra))
         dialogRoot.click("Выбрать изображение")
         val request = shadowOf(host).nextStartedActivityForResult
-        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
+        assertEquals(android.content.Intent.ACTION_PICK, request.intent.action)
         assertEquals("image/*", request.intent.type)
         val uri = Uri.parse("content://example/receipt.png")
         shadowOf(host.contentResolver).registerInputStream(uri, javaClass.getResourceAsStream("/scan.png")!!)
@@ -883,7 +1220,7 @@ class ScreensTest {
         capture(dialogRoot, "receipt-filled")
         dialogRoot.click("Добавить расход")
         await { root.find("322.38 ₽") != null && dialogRootOrNull() == null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Пятёрочка") != null }
         root.click("Пятёрочка")
         await { dialogRootOrNull() != null }
@@ -991,14 +1328,14 @@ class ScreensTest {
             dialogRoot.click("Добавить расход")
             await { dialogRootOrNull() == null }
             if (i == 1) {
-                root.click("История")
+                root.openHistoryCard()
                 await { root.find("Ozon") != null && root.find("Wildberries") != null }
                 capture(root, "market-history")
                 root.click("Финансы")
                 await { root.find("Продукты") != null }
             }
         }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Пятёрочка") != null }
         capture(root, "shop-brands")
         controller.pause().stop().destroy()
@@ -1043,7 +1380,7 @@ class ScreensTest {
         capture(dialogRoot, "store-editor")
         dialogRoot.click("Добавить расход")
         await { dialogRootOrNull() == null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Пятёрочка") != null }
         assertNull(root.find("🛒"))
         capture(root, "shops-history")
@@ -1057,7 +1394,7 @@ class ScreensTest {
         toggle.performClick()
         assertFalse(toggle.isChecked)
         await { !host.preferences.storeIcons }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Пятёрочка") != null }
         assertNotNull(root.find("🛒"))
         controller.pause().stop().destroy()
@@ -1098,7 +1435,7 @@ class ScreensTest {
         assertNull(dialogRoot.find("Кофе"))
         dialogRoot.click("Выпечка")
         dialogRoot.click("Закрыть")
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Выпечка") != null }
         assertNull(root.find("Десерт"))
         controller.pause().stop().destroy()
@@ -1189,7 +1526,7 @@ class ScreensTest {
         await { root.find("Сергей")==null && root.find("Елена")!=null }
         root.click("Погашены")
         assertNotNull(root.find("Сергей"))
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Возврат · Сергей")!=null }
         root.click("Возврат · Сергей")
         await { dialogRootOrNull()!=null }
@@ -1250,7 +1587,7 @@ class ScreensTest {
         dialogRoot.click("Удалить категорию, оставить записи")
         await { root.find("Бонус") == null }
         assertNotNull(root.find("0.10009 ₽"))
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Бонус") != null }
         root.click("Настройки")
         await { root.find("Мои карты") != null }
@@ -1304,7 +1641,7 @@ class ScreensTest {
         form.click("Добавить расход")
         await { root.find("3 218.36 ₽") != null }
         capture(root, "home")
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Все") != null }
         capture(root, "history")
         assertNotNull(root.find("Сегодня"))
@@ -1449,7 +1786,7 @@ class ScreensTest {
         form.click("Добавить расход")
         await { root.find("285.5 ₽") != null && dialogRootOrNull() == null }
         assertTrue(system.requestLocationUpdateListeners.isEmpty())
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Все") != null && root.find("−285.5 ₽") != null }
         root.click("Кафе")
         await { dialogRootOrNull() != null }
@@ -1639,7 +1976,7 @@ class ScreensTest {
         val host = controller.get()
         val root = host.findViewById<View>(android.R.id.content)
         await { root.find("Кафе") != null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("Все") != null }
         val query = root.find("Поиск в истории") as EditText
         query.requestFocus()
@@ -1765,7 +2102,7 @@ class ScreensTest {
         capture(form,"trip")
         form.click("Добавить расход")
         await { root.find("55 ₽")!=null && dialogRootOrNull()==null }
-        root.click("История")
+        root.openHistoryCard()
         await { root.find("284Б автобус")!=null }
         assertNotNull(root.find("Энгельс → Саратов"))
         capture(root,"trip-history")

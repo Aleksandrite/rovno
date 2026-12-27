@@ -43,8 +43,17 @@ func TestIntake(t *testing.T) {
 	request("POST", url, yes, data.Bytes(), 201)
 	request("POST", url, yes, data.Bytes(), 200)
 	files, _ := os.ReadDir(s.dir)
-	if len(files) != 1 || s.count != 1 {
+	if len(files) != 1 || s.count.Load() != 1 {
 		t.Fatal("duplicate saved")
+	}
+	restored, err := newReceiver(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := httptest.NewRecorder()
+	restored.ServeHTTP(count, httptest.NewRequest("GET", "/v1/count", nil))
+	if count.Code != 200 || count.Header().Get("X-Rovno-Count") != "1" || count.Body.String() != "1\n" {
+		t.Fatal("count mismatch")
 	}
 	raw, err := os.ReadFile(s.dir + "/" + files[0].Name())
 	if err != nil || bytes.Contains(raw, []byte("discard")) {

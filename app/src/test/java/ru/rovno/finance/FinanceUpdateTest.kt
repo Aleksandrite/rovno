@@ -15,6 +15,17 @@ class FinanceUpdateTest {
     private val now = LocalDateTime.of(2026,1,16,11,45)
     private val period = Period(YearMonth.from(now))
 
+    @Test fun specificFoods() {
+        for ((name, symbol) in mapOf("Салат Цезарь" to "🥗", "Бананы" to "🍌", "Пицца" to "🍕",
+            "Пирожное «Картошка»" to "🍰", "Пироженное картошка" to "🍰",
+            "Картошка пирожное 80 г" to "🍰", "Картошка" to "🥔",
+            "Картошка фри" to "🍟", "Шампанское" to "🍾", "Вино" to "🍷", "Виски" to "🥃",
+            "Соки" to "🧃", "Сок яблочный" to "🧃", "Виноград" to "🍇", "Огурцы" to "🥒",
+            "Картофель" to "🥔", "Чеснок" to "🧄", "Салат с курицей" to "🥗")) {
+            assertEquals(name, symbol, ProductKind.identify(name).icon)
+        }
+    }
+
     @Test fun adultProductsHaveTheirOwnIcon() {
         for (name in listOf("Презервативы", "Презерватив 3 шт", "Секс игрушки", "Секс-игрушка",
                 "Сексигрушка", "Интимная игрушка", "Вибратор", "Игрушки для взрослых")) {
@@ -98,7 +109,7 @@ class FinanceUpdateTest {
             sql.version=4
         }
         Ledger(ctx,"older.db").use { db ->
-            assertEquals(9,db.readableDatabase.version)
+            assertEquals(13, db.readableDatabase.version)
             assertEquals("0042",db.preferences().defaultCard?.digits)
             assertEquals(2,db.categories().count { it.debt })
             assertEquals(listOf("Займ"),db.categories().single { it.id==41L }.subcategories)

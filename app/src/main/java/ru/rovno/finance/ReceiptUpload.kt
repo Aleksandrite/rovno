@@ -131,3 +131,49 @@ class ReceiptUploadJob : JobService() {
         super.onDestroy()
     }
 }
+
+// A public aggregate only. No photo, device ID or consent token is needed.
+private val counterWorker = Executors.newSingleThreadExecutor()
+private val counting = java.util.concurrent.atomic.AtomicBoolean()
+internal fun MainActivity.communityCounter(): android.widget.TextView {
+    val prefs = getSharedPreferences("community", Context.MODE_PRIVATE)
+    fun caption(n: Int) = if (n < 0) "Вместе собрали — нет данных" else "Вместе собрали $n " + when {
+        n % 100 in 11..14 -> "снимков"
+        n % 10 == 1 -> "снимок"
+        n % 10 in 2..4 -> "снимка"
+        else -> "снимков"
+    }
+    val view = label(caption(prefs.getInt("count", -1)), 16, blue, true)
+    val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, _ ->
+        view.text = caption(p.getInt("count", -1))
+    }
+    view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+        override fun onViewDetachedFromWindow(v: android.view.View) {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+        override fun onViewAttachedToWindow(v: android.view.View) {
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            view.text = caption(prefs.getInt("count", -1))
+            if (RECEIVER.endsWith(".invalid") ||
+                getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork == null ||
+                !counting.compareAndSet(false, true)) return
+            counterWorker.execute {
+                try {
+                    val request = URL("$RECEIVER/v1/count").openConnection() as HttpsURLConnection
+                    try {
+                        request.instanceFollowRedirects = false
+                        request.connectTimeout = 5000
+                        request.readTimeout = 5000
+                        if (request.responseCode == 200) {
+                            val n = request.getHeaderFieldInt("X-Rovno-Count", -1)
+                            if (n >= 0) prefs.edit().putInt("count", n).apply()
+                        }
+                    } finally { request.disconnect() }
+                } catch (_: java.io.IOException) {
+                    // Keep the most recent confirmed total while offline.
+                } finally { counting.set(false) }
+            }
+        }
+    })
+    return view
+}

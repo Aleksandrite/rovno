@@ -18,7 +18,7 @@ import javax.crypto.Mac
 import javax.crypto.SecretKey
 
 // A copied preferences file cannot be used to check guesses without the device key.
-private fun deviceKey(create: Boolean): SecretKey {
+internal fun deviceKey(create: Boolean): SecretKey {
     val alias = "rovno.entry.v1"
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     (store.getKey(alias, null) as? SecretKey)?.let { return it }
@@ -212,7 +212,7 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
             } finally { reset() }
         }
         update()
-        if (action == PinAction.ENABLE) status.text = "Запомните 6 цифр. Восстановить код без потери данных нельзя."
+        if (action == PinAction.ENABLE) status.text = "Запомните 6 цифр. Для сброса PIN заранее сохраните ключ восстановления."
         val pad = panel.put(column(), minOf(294, resources.configuration.screenWidthDp - 48).dp, top = 8)
         for (i in 0..3) {
             val line = pad.put(row(), top = 8)
@@ -232,6 +232,20 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
             }
         }
         if (action != PinAction.UNLOCK) panel.put(button("Отмена") { back() }, 180.dp, top = 18)
+        if (action == PinAction.UNLOCK && copies.getBoolean("ready",false)) {
+            val recovery = panel.put(keyInput().apply { visibility = View.GONE },top=12)
+            panel.put(button("Забыли PIN?") {
+                if(recovery.visibility != View.VISIBLE) {
+                    recovery.visibility = View.VISIBLE
+                    status.text = "Введите ключ восстановления этого телефона, чтобы отключить PIN и сохранить записи."
+                } else if(runCatching { MessageDigest.isEqual(parseKey(recovery.text.toString()),copyKey()) }.getOrDefault(false)) {
+                    recovery.text.clear()
+                    store.set(null)
+                    this@AppLock.finish()
+                    message("PIN отключён. Установите новый код в настройках.")
+                } else status.text = "Ключ не подходит"
+            },top=10)
+        }
         gate = root.put(ScrollView(host).apply {
             isFillViewport = true
             addView(panel, fill, wrap)

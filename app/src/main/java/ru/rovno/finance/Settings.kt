@@ -36,11 +36,11 @@ fun MainActivity.settings(): View = header().apply {
     }, top = 6)
     security.put(label("Кнопка с глазом скрывает суммы на основных экранах. В деталях и при редактировании значения видны.", 14, muted))
     security.divider(14)
-    security.put(toggle("Скрывать при перевороте", privacy.enabled).apply {
+    security.put(toggle("Переключать видимость при перевороте", privacy.enabled).apply {
         isEnabled = privacy.available
         setOnCheckedChangeListener { _, checked -> privacy.configure(checked) }
     }, top = 6)
-    security.put(label(if (privacy.available) "Поверните телефон экраном вниз на полсекунды. Суммы останутся скрытыми, пока вы не нажмёте на глаз."
+    security.put(label(if (privacy.available) "Поверните телефон экраном вниз на полсекунды. Чтобы снова показать суммы, поднимите телефон и повторите жест."
         else "На устройстве нет акселерометра. Используйте кнопку с глазом.", 14, muted))
     security.divider(14)
     security.put(label("Удаление категорий", 16, ink, true), top = 14)
@@ -54,9 +54,16 @@ fun MainActivity.settings(): View = header().apply {
 
     val appearance = section("Внешний вид")
     appearance.put(label("Тема приложения", 14, muted), top = 12)
-    appearance.put(segment(listOf("Ровно", "Т-Банк"), if (bankTheme) 1 else 0) {
+    appearance.put(segment(listOf("Ровно", "Тёмная"), if (bankTheme) 1 else 0) {
         applyAppearance(it == 1)
     }, top = 8)
+    appearance.divider(14)
+    appearance.put(toggle("Визуализация накоплений",showDecor).apply {
+        setOnCheckedChangeListener { _, checked ->
+            getSharedPreferences("balance",0).edit().putBoolean("hideDecor",!checked).apply()
+        }
+    })
+    appearance.put(label("Украшения на карточке баланса меняются вместе с суммой. Когда суммы скрыты, украшения тоже скрыты.",14,muted),top=3)
     appearance.divider(14)
     appearance.put(toggle("Значки магазинов", preferences.storeIcons).apply {
         setOnCheckedChangeListener { _, checked ->
@@ -137,7 +144,14 @@ fun MainActivity.settings(): View = header().apply {
     location.put(segment(MapApp.entries.map { it.label },mapApp.ordinal) { mapApp=MapApp.entries[it] },top=6)
     location.put(label("Для карты и уточнения магазина загружаются участки OpenFreeMap. При открытии метки приложение карт получает координаты точки.",13,muted),top=8)
 
+    val backup = section("Резервные копии")
+    backupSettings(backup)
+    if(focusBackup) {
+        focusBackup = false
+        backup.post { (backup.parent?.parent as? android.widget.ScrollView)?.scrollTo(0,backup.top-14.dp) }
+    }
     val training = section("Обучение модели")
+    training.put(communityCounter(), top = 10)
     val allowed = samples.enabled
     training.put(toggle("Использовать фотографии чеков для обучения", allowed).apply {
         setOnCheckedChangeListener { _, checked ->
@@ -166,6 +180,7 @@ fun MainActivity.settings(): View = header().apply {
     val info = put(row().apply { pad(10, 8) }, top = 14)
     info.put(icon(R.drawable.ic_shield, muted, 21), 21.dp, 21.dp)
     info.put(label("Данные хранятся на устройстве. Все суммы в рублях.", 13, muted), 0, wrap, 1f, left = 10)
+    put(label("Ровно · Версия ${BuildConfig.VERSION_NAME}", 14, muted, false, android.view.Gravity.CENTER), top = 18)
 }
 
 fun MainActivity.cardEditor(card: Card? = null, default: Boolean = preferences.cards.isEmpty(),

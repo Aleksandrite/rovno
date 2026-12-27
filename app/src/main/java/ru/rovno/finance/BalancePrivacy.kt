@@ -14,6 +14,7 @@ internal class BalancePrivacy(private val host: MainActivity) : SensorEventListe
     val available get() = sensor != null
     val enabled get() = available && prefs.getBoolean("faceDown", false)
     val hidden get() = prefs.getBoolean("hidden", false)
+    private var latched = false
     private var active = false
     private var downSince: Long? = null
 
@@ -38,13 +39,17 @@ internal class BalancePrivacy(private val host: MainActivity) : SensorEventListe
     private fun listen() {
         manager?.unregisterListener(this)
         downSince = null
-        if (active && enabled && !hidden && !host.access.blocking)
+        if (active && enabled && !host.access.blocking)
             manager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (!active || hidden || !enabled || host.access.blocking) return
-        if (faceDown(event.values, event.timestamp)) setHidden(true)
+        if (!active || !enabled || host.access.blocking) return
+        if (event.values[2] > -2f) latched = false
+        if (!latched && faceDown(event.values, event.timestamp)) {
+            latched = true
+            setHidden(!hidden)
+        }
     }
 
     // Reject brief movement and impacts. Android Z points out of the screen.

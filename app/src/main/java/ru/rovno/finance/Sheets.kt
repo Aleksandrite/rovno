@@ -56,6 +56,8 @@ class Sheet(private val host: MainActivity, title: String) {
         if (!hidden) reveal()
     }
 
+    internal fun secure() { dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+
     internal fun conceal() {
         hidden = true
         dialog.hide()

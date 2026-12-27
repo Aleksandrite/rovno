@@ -33,7 +33,7 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
     buildList { while (moveToNext()) add(read()) }
 }
 
-class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 9) {
+class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 13) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
@@ -92,6 +92,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         db.createTrips()
         db.createItems()
         createAnnualPlans(db)
+        db.createGoals()
     }
 
     private fun createAnnualPlans(db: SQLiteDatabase) {
@@ -107,6 +108,13 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 10) db.createGoals()
+        else if (oldVersion == 10) db.execSQL("ALTER TABLE goal ADD COLUMN design TEXT NOT NULL DEFAULT 'PIG'")
+        if (oldVersion in 10..11) db.execSQL("ALTER TABLE goal ADD COLUMN slot INTEGER NOT NULL DEFAULT -1")
+        if (oldVersion in 10..12) {
+            db.linkDeposits()
+            db.execSQL("ALTER TABLE goal ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+        }
         if (oldVersion < 9) createAnnualPlans(db)
         if (oldVersion < 8) db.createItems()
         if (oldVersion < 5) {
@@ -335,6 +343,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             removeContribution(entry.id)
             val args = arrayOf(entry.id.toString())
             update("movement", data, "id=?", args)
+            update("deposit",values("amount" to entry.amount.exact(),"created" to entry.time.withNano(0).toString()),"movement_id=?",args)
             delete("product", "movement_id=?", args)
             entry.id
         }

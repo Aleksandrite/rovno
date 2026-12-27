@@ -58,6 +58,8 @@ class MapAndTripTest {
             db.writableDatabase.execSQL("ALTER TABLE expense_location RENAME TO temp_location")
             db.writableDatabase.createV6Location()
             db.writableDatabase.execSQL("DROP TABLE temp_location")
+            db.writableDatabase.execSQL("DROP TABLE deposit")
+            db.writableDatabase.execSQL("DROP TABLE goal")
             db.writableDatabase.version=6
             id
         }

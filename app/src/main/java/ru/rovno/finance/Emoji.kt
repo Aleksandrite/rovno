@@ -37,6 +37,6 @@ internal fun Context.drawEmoji(canvas: Canvas, symbol: String, x: Float, y: Floa
         canvas.drawText(symbol,x,y-(paint.ascent()+paint.descent())/2,paint)
     } else {
         val d = paint.textSize / 2
-        canvas.drawBitmap(image,null,RectF(x-d,y-d,x+d,y+d),Paint(Paint.FILTER_BITMAP_FLAG))
+        canvas.drawBitmap(image,null,RectF(x-d,y-d,x+d,y+d),Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha=paint.alpha })
     }
 }

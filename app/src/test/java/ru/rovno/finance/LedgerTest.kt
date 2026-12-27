@@ -15,6 +15,8 @@ class LedgerTest {
         val db = ledger.writableDatabase
         db.execSQL("DROP TABLE item_alias")
         db.execSQL("DROP TABLE item")
+        ledger.writableDatabase.execSQL("DROP TABLE deposit")
+        ledger.writableDatabase.execSQL("DROP TABLE goal")
         db.version = 7
         val title = "Молоко 3,2% 900 мл"
         val alias = "МОЛОКО 3.2% 0,9Л"
@@ -23,7 +25,7 @@ class LedgerTest {
         val id = ledger.saveEntry(entry)
         ledger.close()
         ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
-        assertEquals(9, ledger.readableDatabase.version)
+        assertEquals(13, ledger.readableDatabase.version)
         assertEquals(title.priceKey(), alias.priceKey())
         assertNotEquals(title.priceKey(), "Молоко 2,5% 900 мл".priceKey())
         assertEquals("кг", "Сыр 250 г".packageSize()!!.unit)
@@ -132,12 +134,14 @@ class LedgerTest {
     @Test fun migrateMonthlyPlansToIndependentYears() {
         ledger.saveCategory(expense, period.month, 1000.toBigDecimal())
         ledger.writableDatabase.execSQL("DROP TABLE annual_plan")
+        ledger.writableDatabase.execSQL("DROP TABLE deposit")
+        ledger.writableDatabase.execSQL("DROP TABLE goal")
         ledger.writableDatabase.version = 8
         ledger.close()
         ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
         assertEquals(1000.toBigDecimal(), ledger.report(period).plans[expense.id])
         assertTrue(ledger.report(period.copy(yearMode = true)).plans.isEmpty())
-        assertEquals(9, ledger.readableDatabase.version)
+        assertEquals(13, ledger.readableDatabase.version)
     }
 
     @Test fun planStartsAtSelectionAndCanBeCleared() {
@@ -188,10 +192,12 @@ class LedgerTest {
         val id = ledger.saveEntry(Entry(0, expense, item.cost, date, products = listOf(item)))
         ledger.setStoreIcons(false)
         previousLocationSchema()
+        ledger.writableDatabase.execSQL("DROP TABLE deposit")
+        ledger.writableDatabase.execSQL("DROP TABLE goal")
         ledger.writableDatabase.version = 5
         ledger.close()
         ledger = Ledger(ctx, "test.db")
-        assertEquals(9, ledger.readableDatabase.version)
+        assertEquals(13, ledger.readableDatabase.version)
         assertTrue(ledger.preferences().expenseLocations)
         assertFalse(ledger.preferences().storeIcons)
         assertNull(ledger.history().single().geotag)
@@ -256,10 +262,12 @@ class LedgerTest {
         val id = ledger.saveEntry(entry)
         previousLocationSchema()
         previousProductSchema()
+        ledger.writableDatabase.execSQL("DROP TABLE deposit")
+        ledger.writableDatabase.execSQL("DROP TABLE goal")
         ledger.writableDatabase.version = 3
         ledger.close()
         ledger = Ledger(ctx, "test.db")
-        assertEquals(9, ledger.readableDatabase.version)
+        assertEquals(13, ledger.readableDatabase.version)
         assertEquals(1, ledger.categories().count { it.name.isMarketName() })
         assertEquals(listOf(product), ledger.products(id))
         val line = product.copy(receiptCost = "217.409".toBigDecimal())
@@ -287,6 +295,8 @@ class LedgerTest {
         ledger.writableDatabase.execSQL("DROP TABLE new_prefs")
         previousProductSchema()
         ledger.writableDatabase.execSQL("DELETE FROM category WHERE title='Маркетплейсы'")
+        ledger.writableDatabase.execSQL("DROP TABLE deposit")
+        ledger.writableDatabase.execSQL("DROP TABLE goal")
         ledger.writableDatabase.version = 1
         ledger.close()
         ledger = Ledger(ctx, "test.db")
@@ -294,7 +304,7 @@ class LedgerTest {
         assertEquals(cardId, ledger.preferences().defaultId)
         assertFalse(ledger.preferences().requireWord)
         assertEquals("0.123456", ledger.report(period).closing.expense.exact())
-        assertEquals(9, ledger.readableDatabase.version)
+        assertEquals(13, ledger.readableDatabase.version)
         assertTrue(ledger.categories().any { it.name.isMarketName() })
         assertTrue(ledger.preferences().storeIcons)
         assertEquals(listOf("40","50","55"),ledger.presets(ledger.categories().first { it.name=="Транспорт" }.id).map { it.exact() })
@@ -311,6 +321,8 @@ class LedgerTest {
         ledger.writableDatabase.execSQL("CREATE TABLE preferences AS SELECT default_id,require_word FROM new_prefs")
         ledger.writableDatabase.execSQL("DROP TABLE new_prefs")
         previousProductSchema()
+        ledger.writableDatabase.execSQL("DROP TABLE deposit")
+        ledger.writableDatabase.execSQL("DROP TABLE goal")
         ledger.writableDatabase.version = 2
         ledger.close()
         ledger = Ledger(ctx, "test.db")

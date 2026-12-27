@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,13 +25,34 @@ const maxDisk = 1 << 30
 type receiver struct {
 	dir   string
 	mu    sync.Mutex
-	count int
+	count atomic.Int64
 	last  time.Time
+}
+
+func newReceiver(dir string) (*receiver, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := &receiver{dir: dir}
+	for _, e := range entries {
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if e.Type().IsRegular() && (ext == ".jpg" || ext == ".jpeg") {
+			s.count.Add(1)
+		}
+	}
+	return s, nil
 }
 
 func (s *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Method == http.MethodGet && r.URL.RequestURI() == "/v1/count" {
+		n := s.count.Load()
+		w.Header().Set("X-Rovno-Count", fmt.Sprint(n))
+		fmt.Fprintln(w, n)
+		return
+	}
 	if r.Method != "POST" || r.URL.RequestURI() != "/v1/receipts" {
 		w.WriteHeader(404)
 		return
@@ -107,8 +130,8 @@ func (s *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 		return
 	}
-	s.count++
-	fmt.Printf("Получен снимок №%d. Файл %s\n", s.count, name)
+	total := s.count.Add(1)
+	fmt.Printf("Получен снимок №%d. Файл %s\n", total, name)
 	w.Header().Set("X-Rovno-Result", "stored")
 	w.WriteHeader(201)
 }
@@ -136,7 +159,11 @@ func main() {
 	fmt.Println("Открытый приём без приглашений. Любой, кто знает адрес, может загружать JPEG. Скачивание через этот сервис запрещено.")
 	fmt.Println("Ограничения папки — 1 ГиБ и 10 000 файлов.")
 	fmt.Println("Для остановки нажмите Ctrl+C сначала в окне Funnel, затем здесь.")
-	s := &receiver{dir: dir}
+	s, err := newReceiver(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Вместе собрали", s.count.Load())
 	server := http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	server.SetKeepAlivesEnabled(false)
 	log.Fatal(server.Serve(ln))

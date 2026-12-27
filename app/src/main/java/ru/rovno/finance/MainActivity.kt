@@ -20,6 +20,7 @@ import java.util.concurrent.Executors
 enum class Page(val title: String, val icon: Int) {
     HOME("Финансы", R.drawable.ic_finance),
     HISTORY("История", R.drawable.ic_history),
+    GOALS("Цели", R.drawable.ic_goal),
     STATS("Аналитика", R.drawable.ic_stats),
     DEBTS("Долги", R.drawable.ic_debts),
     SETTINGS("Настройки", R.drawable.ic_settings)
@@ -28,7 +29,7 @@ enum class Page(val title: String, val icon: Int) {
 private data class ScreenData(
     val prefs: Preferences, val at: Period, val active: List<YearMonth>,
     val report: Report?, val history: HistoryPage?, val debts: List<Debt>,
-    val subcategories: SubcategoryReport?, val points: List<ExpensePoint>?
+    val subcategories: SubcategoryReport?, val points: List<ExpensePoint>?, val goals: List<Goal>
 )
 
 class MainActivity : Activity() {
@@ -40,11 +41,31 @@ class MainActivity : Activity() {
             if (intent.action == Intent.ACTION_SCREEN_OFF) access.protect()
         }
     }
+    internal var noticesOpen = false
+    internal var focusBackup = false
     private lateinit var ledger: Ledger
     internal val receipts = ReceiptFlow(this)
     internal var locationEditor: ExpenseLocation? = null
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var backgroundRoot: LinearLayout
+
+    private val statusFill = android.graphics.Paint()
+
+    @Suppress("DEPRECATION")
+    internal fun syncStatusBar() {
+        val color = when {
+            page==Page.HOME && noticesOpen -> noticeBackground
+            page==Page.HOME && (content.getChildAt(0)?.scrollY ?: 0) < NOTICE_HEIGHT_DP.dp -> noticeTint
+            bankTheme -> 0xff121212.toInt()
+            else -> 0xff192a45.toInt()
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            if (window.statusBarColor != color) window.statusBarColor = color
+        } else if (statusFill.color != color) {
+            statusFill.color = color
+            backgroundRoot.invalidate()
+        }
+    }
 
     internal fun applyAppearance(bank: Boolean) {
         getPreferences(MODE_PRIVATE).edit().putBoolean("bankTheme", bank).apply()
@@ -67,15 +88,16 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun paintChrome() {
         val dark = 0xff121212.toInt()
-        window.statusBarColor = if (bankTheme) dark else 0xff111a2b.toInt()
+        if(Build.VERSION.SDK_INT>=30) window.statusBarColor=android.graphics.Color.TRANSPARENT
+        syncStatusBar()
         window.navigationBarColor = if (bankTheme) dark else 0xff0e121c.toInt()
         if (bankTheme) backgroundRoot.setBackgroundColor(dark)
-        else backgroundRoot.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xff192a45.toInt(), 0xff101621.toInt(), 0xff0d111b.toInt()))
+        else backgroundRoot.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xff192a45.toInt(), 0xff192a45.toInt(), 0xff142036.toInt(), 0xff101621.toInt(), 0xff0e131e.toInt(), 0xff0d111b.toInt()))
         navigation.background = if (bankTheme) null else shape(0xff1a2231.toInt(), 25, stroke)
     }
 
-    private lateinit var content: FrameLayout
+    internal lateinit var content: FrameLayout
     private lateinit var navigation: LinearLayout
     private var revision = 0
     var page = Page.HOME
@@ -118,13 +140,26 @@ class MainActivity : Activity() {
         }
         Appearance.apple = getPreferences(MODE_PRIVATE).getBoolean("appleEmoji", false)
         Appearance.bank = getPreferences(MODE_PRIVATE).getBoolean("bankTheme", false)
-        val root = column()
+        val root = object : LinearLayout(this@MainActivity) {
+            init {
+                orientation = VERTICAL
+                setWillNotDraw(false)
+            }
+
+            // Paint the system inset with the root so a scroll cannot detach its fill.
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                if (paddingTop > 0) canvas.drawRect(0f,0f,width.toFloat(),paddingTop.toFloat(),statusFill)
+            }
+        }
         backgroundRoot = root
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
+            window.isStatusBarContrastEnforced = false
             root.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                syncStatusBar()
                 insets
             }
         }
@@ -146,7 +181,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         access.afterUnlock {
             if (!receipts.onResult(requestCode, resultCode, data) && resultCode == RESULT_OK)
-                data?.data?.let { handleCsvFile(requestCode, it) }
+                data?.data?.let { if (!copyResult(requestCode,it)) handleCsvFile(requestCode, it) }
         }
     }
 
@@ -162,7 +197,10 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         privacy.resume()
-        if (!access.blocking) resumeContent()
+        if (!access.blocking) {
+            resumeContent()
+            if(page==Page.HOME && content.childCount>0) refresh(true)
+        }
     }
 
     internal fun resumeContent() {
@@ -246,6 +284,7 @@ class MainActivity : Activity() {
     }
 
     fun go(target: Page, category: Category? = null, at: Period = period) {
+        noticesOpen = false
         mapOpen = false
         period = at
         if (target == Page.HISTORY) return openHistory(HistoryFilter(category))
@@ -276,23 +315,26 @@ class MainActivity : Activity() {
             ScreenData(preferences(), chosen, active,
                 if (target == Page.HOME || target == Page.STATS) report(chosen) else null,
                 if (target == Page.HISTORY) filter.read(this, limit = firstRow + 60) else null,
-                if (target == Page.DEBTS) debts() else emptyList(),
+                if (target == Page.DEBTS || target == Page.HOME) debts() else emptyList(),
                 if (target == Page.STATS && !showMap) subcategoryReport(chosen) else null,
-                if (showMap) expensePoints(chosen) else null)
-        }) { (prefs, chosen, active, report, history, debts, subs, points) ->
+                if (showMap) expensePoints(chosen) else null, if (target == Page.GOALS) goals() else emptyList())
+        }) { (prefs, chosen, active, report, history, debts, subs, points, goals) ->
             if (token != revision) return@query
             period = chosen
             preferences = prefs
             val view = when (target) {
-                Page.HOME -> scroll(home(report!!))
+                Page.HOME -> if(noticesOpen) noticePage(notices(debts)) else scroll(financePage(report!!,debts))
                 Page.STATS -> if (points != null) mapScreen(report!!, active, points)
                     else scroll(analytics(report!!, active, subs!!))
                 Page.HISTORY -> historyScreen(history!!, firstRow, rowTop)
+                Page.GOALS -> scroll(goalPage(goals))
                 Page.DEBTS -> scroll(debtPage(debts))
                 Page.SETTINGS -> scroll(settings())
             }
             content.removeAllViews()
             content.addView(view, fill, fill)
+            if(target==Page.HOME) view.setOnScrollChangeListener { _,_,_,_,_ -> syncStatusBar() }
+            syncStatusBar()
             if (y != 0 && view is ScrollView) view.post { view.scrollTo(0, y) }
             renderNav()
         }
@@ -301,7 +343,8 @@ class MainActivity : Activity() {
     private fun renderNav() {
         navigation.removeAllViews()
         for (item in Page.entries) {
-            val active = page == item
+            if (item == Page.HISTORY) continue
+            val active = page == item || (page == Page.HISTORY && item == Page.HOME)
             val color = if (active) blue else muted
             val tab = column().apply {
                 gravity = Gravity.CENTER
@@ -327,6 +370,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             access.blocking -> access.back()
+            noticesOpen -> go(Page.HOME)
             page == Page.STATS && mapOpen -> go(Page.STATS)
             page == Page.HISTORY && historyFilter.query.isNotEmpty() -> openHistory(historyFilter.copy(query = ""))
             page == Page.HISTORY && (historyFilter.category != null || historyFilter.subcategory != null) -> go(previousPage)

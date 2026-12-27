@@ -23,7 +23,7 @@ private fun BigDecimal.tone() = when (signum()) { 1 -> coral; -1 -> green; else 
 private fun PricePoint.store() = shop.ifBlank { "Без магазина" }
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM yyyy", russian)
 
-private fun EditText.watch(run: () -> Unit) {
+internal fun EditText.watch(run: () -> Unit) {
     addTextChangedListener(object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit

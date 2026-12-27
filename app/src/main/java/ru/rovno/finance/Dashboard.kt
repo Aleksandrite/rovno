@@ -13,7 +13,7 @@ fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = 
         title.put(roundButton(R.drawable.ic_back,"К аналитике",{ go(Page.STATS) }),40.dp,40.dp)
         title.put(figure("Карта расходов",20),0,wrap,1f,left=8)
     } else title.put(label(page.title, 28, ink, true), 0, wrap, 1f)
-    if (page == Page.HISTORY || page == Page.DEBTS || mapOpen)
+    if (page == Page.HISTORY || page == Page.DEBTS || page == Page.GOALS || mapOpen)
         title.put(privacy.eye(), 40.dp, 40.dp, left = 6)
     if (withPeriod) {
         title.put(segment(listOf("Месяц", "Год"), if (period.yearMode) 1 else 0) {
@@ -94,9 +94,9 @@ fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: Strin
         val top = put(row().apply { minimumHeight = 40.dp })
         val silver = look == BalanceStyle.SILVER
         val black = look == BalanceStyle.BLACK
-        if (silver || black) top.put(brandIcon(if (black) R.drawable.card_t else R.drawable.card_sber), 31.dp, 31.dp)
+        if (page == Page.HOME) top.put(roundButton(R.drawable.ic_history, "История", { go(Page.HISTORY) }, ink, tint(ink, 28)), 40.dp, 40.dp)
         top.put(figure(caption, 15, if (bankTheme || black || silver) ink else 0xffd0e2ff.toInt()).apply { maxLines = 1 },
-            0, wrap, 1f, left = if (silver || black) 8 else 0)
+            0, wrap, 1f, left = if (page == Page.HOME) 8 else 0)
         top.put(privacy.eye(), 40.dp, 40.dp, left = 5)
         val value = put(row(), top = 8)
         value.minimumHeight = label("", 35, ink, true).lineHeight
@@ -128,8 +128,13 @@ fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: Strin
 fun MainActivity.home(report: Report): View = header(true).apply {
     val pageContent = this
     val caption = if (period.yearMode) "Баланс на конец года" else "Баланс на конец месяца"
-    put(balancePanel(report.selected, report.closing.balance, caption,
-        if (period.yearMode) null else preferences.defaultCard), top = 14)
+    val balance=report.closing.balance
+    val card=balancePanel(report.selected,balance,caption,if(period.yearMode) null else preferences.defaultCard)
+    clipToPadding=false
+    val level=decoration(balance,showDecor,privacy.hidden)
+    if(level>=Decoration.COINS) background=FinancePattern(this,level)
+    val frame=put(BalanceFrame(context,card,level))
+    (frame.layoutParams as LinearLayout.LayoutParams).setMargins(-14.dp,0,-14.dp,-12.dp)
     for (kind in Kind.entries) {
         val group = put(panel().apply { pad(9, 12) }, top = 14)
         val section = group.put(row().apply { pad(5, 0) })
@@ -146,8 +151,9 @@ fun MainActivity.home(report: Report): View = header(true).apply {
         grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
         fold.tap {
             // Keep the header under the finger when the last rows disappear.
-            (pageContent.parent as? android.widget.ScrollView)?.let {
-                pageContent.minimumHeight = it.height + it.scrollY
+            (pageContent.parent as? View)?.let { container ->
+                val scroll = container.parent as? android.widget.ScrollView ?: return@let
+                container.minimumHeight = scroll.height + scroll.scrollY
             }
             if (!collapsed.add(kind)) collapsed.remove(kind)
             grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
@@ -191,7 +197,7 @@ fun MainActivity.home(report: Report): View = header(true).apply {
                 })
                 val diameter = if (resources.configuration.screenWidthDp >= 380) 60 else 54
                 cell.put(emoji(cat, diameter).apply {
-                    if (planLabel != null && !privacy.hidden) background = PlanRing(value, plan, color)
+                    if (planLabel != null && !privacy.hidden) background = PlanRing(value, plan, color, kind == Kind.EXPENSE)
                 }, diameter.dp, diameter.dp, top = 6)
                 cell.put(figure(amountText(value), 13, color, Gravity.CENTER), top = 7)
                 if (hasPlans) cell.put(figure(planLabel.orEmpty(), 12, muted, Gravity.CENTER).apply {
