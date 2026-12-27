@@ -28,10 +28,12 @@ jobs:
           New-Item -ItemType Directory kit/lib
           $url = 'https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.8.2/apksig-8.8.2.jar'
           Invoke-WebRequest $url -OutFile kit/lib/apksig.jar
+          Invoke-WebRequest 'https://repo.maven.apache.org/maven2/net/lingala/zip4j/zip4j/2.11.5/zip4j-2.11.5.jar' -OutFile kit/lib/zip4j.jar
+          if ((Get-FileHash kit/lib/zip4j.jar).Hash -ne 'fee9a941f286166d4a19719d818f20e9f3addb3cbd7291c08b67f0e0ce75a9fd') { throw 'Zip4j checksum mismatch' }
           $sha = (Get-FileHash kit/Rovno-2.1.9-unsigned.apk -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "Release APK SHA256: $sha"
           (Get-Content -Raw tools/SignRovno.java).Replace('RELEASE_SHA256',$sha) | Set-Content -Encoding utf8NoBOM kit/SignRovno.java
-          javac --release 17 -cp kit/lib/apksig.jar -d kit/lib kit/SignRovno.java
+          javac --release 17 -cp "kit/lib/*" -d kit/lib kit/SignRovno.java
           if ($LASTEXITCODE) { throw 'javac failed' }
           jlink --add-modules java.base,java.xml,java.logging,jdk.crypto.ec,jdk.zipfs,jdk.charsets,jdk.unsupported --no-header-files --no-man-pages --strip-debug --compress=2 --output kit/runtime
           if ($LASTEXITCODE) { throw 'jlink failed' }
@@ -50,7 +52,11 @@ jobs:
           keytool -genkeypair -keystore scratch/rovno.p12 -alias rovno -storepass:env DEMO_PASS -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10 -dname "CN=Disposable CI"
           if ($LASTEXITCODE) { throw 'Demo key setup failed' }
           $env:DEMO_PASS | Set-Content -Encoding utf8NoBOM scratch/password.txt
-          Compress-Archive scratch/* check/Rovno-private-1.9.8.zip
+          Compress-Archive scratch/* Rovno-private-signing.zip
+          $fixturePassword = [Guid]::NewGuid().ToString()
+          $fixturePassword | Set-Content -Encoding utf8NoBOM check/Rovno-private-1.9.8-password.txt
+          7z a -tzip -mem=AES256 "-p$fixturePassword" check/Rovno-private-1.9.8.zip Rovno-private-signing.zip
+          if ($LASTEXITCODE) { throw 'Encrypted fixture creation failed' }
           & ./check/Sign-Rovno.cmd
           if ($LASTEXITCODE -or !(Test-Path check/Rovno-2.1.9.apk)) { throw 'Signing smoke test failed' }
           if (Get-ChildItem kit -Recurse -Include *.p12,*.jks,password.txt,*.zip,Rovno-2.1.9.apk) { throw 'Unexpected output' }
