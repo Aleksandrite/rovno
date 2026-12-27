@@ -1,0 +1,37 @@
+name: Build Rovno test APK
+on:
+  push:
+    branches: ['codex/apk-budget-chat-5a5fa77']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build parallel APK with JDK 17
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon :app:assembleParallel
+      - name: Verify the APK signature and package
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          cp app/build/outputs/apk/parallel/*.apk Rovno-Test-5a5fa77.apk
+          "$tools/apksigner" verify --verbose Rovno-Test-5a5fa77.apk
+          "$tools/aapt" dump badging Rovno-Test-5a5fa77.apk > "$RUNNER_TEMP/package.txt"
+          grep "^package: name='ru.rovno.finance.parallel'" "$RUNNER_TEMP/package.txt"
+          sha256sum Rovno-Test-5a5fa77.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rovno-Test-5a5fa77
+          path: Rovno-Test-5a5fa77.apk
+          retention-days: 7
+          if-no-files-found: error
+      - name: Check budget forecasts
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon :app:testDebugUnitTest --tests '*orecast*'
