@@ -52,8 +52,16 @@ class ScreensTest {
                 waitForReply()
             }
             assertNull(dialogRoot.find("Отправить · Своя сумма"))
-            ui.idleFor(Duration.ofMillis(600))
-            assertNotNull(dialogRoot.find("Балансирующий печатает"))
+            var typing=false
+            for(frame in 1..32) {
+                ui.idleFor(Duration.ofMillis(40))
+                assertNull(dialogRoot.find("Отправить · Своя сумма"))
+                if(dialogRoot.find("Балансирующий печатает")!=null) {
+                    typing=true
+                    break
+                }
+            }
+            assertTrue("Missing indicator: "+dialogRoot.all().filterIsInstance<TextView>().joinToString { it.text },typing)
             assertNull(dialogRoot.find("Отправить · Своя сумма"))
             waitForReply()
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("4\u00a0343.85\u00a0₽") })
