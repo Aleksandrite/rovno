@@ -1,0 +1,62 @@
+name: Prepare offline Windows signer for Rovno 2.1.9
+on:
+  push:
+    branches: ['codex/windows-release-kit-219']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52168576083
+          name: Rovno-2.1.9-unsigned
+          path: kit
+      - name: Bundle the Java runtime and Android apksig
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:JAVA_HOME_17_X64\bin;$env:PATH"
+          New-Item -ItemType Directory kit/lib
+          $url = 'https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.8.2/apksig-8.8.2.jar'
+          Invoke-WebRequest $url -OutFile kit/lib/apksig.jar
+          $sha = (Get-FileHash kit/Rovno-2.1.9-unsigned.apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Release APK SHA256: $sha"
+          (Get-Content -Raw tools/SignRovno.java).Replace('RELEASE_SHA256',$sha) | Set-Content -Encoding utf8NoBOM kit/SignRovno.java
+          javac --release 17 -cp kit/lib/apksig.jar -d kit/lib kit/SignRovno.java
+          if ($LASTEXITCODE) { throw 'javac failed' }
+          jlink --add-modules java.base,java.xml,java.logging,jdk.crypto.ec,jdk.zipfs,jdk.charsets,jdk.unsupported --no-header-files --no-man-pages --strip-debug --compress=2 --output kit/runtime
+          if ($LASTEXITCODE) { throw 'jlink failed' }
+          Copy-Item tools/Sign-Rovno.cmd kit/
+          Copy-Item tools/READ-ME.txt kit/
+          Copy-Item "$env:JAVA_HOME_17_X64/release" kit/JDK-release.txt
+          Invoke-WebRequest 'https://www.apache.org/licenses/LICENSE-2.0.txt' -OutFile kit/APKSIG-LICENSE.txt
+      - name: Sign and verify a local sample with a disposable key outside the kit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item -Recurse kit check
+          New-Item -ItemType Directory scratch
+          $env:ROVNO_CI='1'
+          $env:DEMO_PASS = [Guid]::NewGuid().ToString()
+          keytool -genkeypair -keystore scratch/rovno.p12 -alias rovno -storepass:env DEMO_PASS -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10 -dname "CN=Disposable CI"
+          if ($LASTEXITCODE) { throw 'Demo key setup failed' }
+          $env:DEMO_PASS | Set-Content -Encoding utf8NoBOM scratch/password.txt
+          Compress-Archive scratch/* check/Rovno-private-1.9.8.zip
+          & ./check/Sign-Rovno.cmd
+          if ($LASTEXITCODE -or !(Test-Path check/Rovno-2.1.9.apk)) { throw 'Signing smoke test failed' }
+          if (Get-ChildItem kit -Recurse -Include *.p12,*.jks,password.txt,*.zip,Rovno-2.1.9.apk) { throw 'Unexpected output' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rovno-2.1.9-Windows
+          path: kit/
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,22 @@
+Ровно 2.1.9 (37) — подготовка APK на Windows x64
+
+1. Распакуйте этот комплект в отдельную папку на компьютере.
+2. Перетащите ваш исходный Rovno-private-1.9.8.zip на Sign-Rovno.cmd.
+   Также можно положить этот ZIP рядом с Sign-Rovno.cmd и дважды нажать на Sign-Rovno.cmd.
+3. После сообщения OK скопируйте только Rovno-2.1.9.apk на телефон и откройте его.
+   Файл с окончанием -unsigned.apk служит для подписи. На телефон его копировать не нужно.
+
+На телефоне должна быть версия с тем же ключом. Если Android отклоняет обновление,
+сохраните установленное приложение и его данные. Проверьте правильность архива.
+Перед обновлением рекомендуется сделать резервную копию.
+
+Подпись выполняется без подключения к сети. Из ZIP в памяти читаются rovno.p12
+и password.txt. Не передавайте никому архив с ключом, пароль и папку с вашим архивом.
+Можно проверить исходный код в SignRovno.java. Комплект проверяет контрольную сумму APK
+и подписи v2/v3. Локальный набор эмодзи Apple и адрес приёмника не входят в сборку.
+
+Android apksig 8.8.2 (Android Open Source Project, Apache License 2.0)
+https://android.googlesource.com/platform/tools/apksig/
+Eclipse Temurin JDK 17 runtime (GPLv2 with Classpath Exception)
+См. runtime/legal и JDK-release.txt. Исходный код версии из JDK-release.txt доступен здесь
+https://github.com/adoptium/temurin17-binaries/releases
