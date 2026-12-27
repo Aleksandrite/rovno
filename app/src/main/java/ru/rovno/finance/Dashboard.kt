@@ -125,7 +125,7 @@ fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: Strin
     }
 }
 
-fun MainActivity.home(report: Report): View = header(true).apply {
+internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:Forecast?): View = header(true).apply {
     val pageContent = this
     val caption = if (period.yearMode) "Баланс на конец года" else "Баланс на конец месяца"
     val balance=report.closing.balance
@@ -135,7 +135,9 @@ fun MainActivity.home(report: Report): View = header(true).apply {
     if(level>=Decoration.COINS) background=FinancePattern(this,level)
     val frame=put(BalanceFrame(context,card,level))
     (frame.layoutParams as LinearLayout.LayoutParams).setMargins(-14.dp,0,-14.dp,-12.dp)
-    for (kind in Kind.entries) {
+    if(forecast!=null) put(forecastPanel(forecast),top=14)
+    put(schedulePanel(rules), top = 14)
+    for (kind in Kind.budget) {
         val group = put(panel().apply { pad(9, 12) }, top = 14)
         val section = group.put(row().apply { pad(5, 0) })
         val fold = section.put(row().apply {
@@ -147,7 +149,7 @@ fun MainActivity.home(report: Report): View = header(true).apply {
         }, 20.dp, 20.dp, left = 4)
         section.put(roundButton(R.drawable.ic_add, "Добавить категорию • ${kind.title}",
             { categoryEditor(kind) }), 40.dp, 40.dp)
-        val grid = group.put(column())
+        val grid = group.put(column().apply { clipChildren=false })
         grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
         fold.tap {
             // Keep the header under the finger when the last rows disappear.
@@ -165,9 +167,11 @@ fun MainActivity.home(report: Report): View = header(true).apply {
         if (categories.isEmpty()) {
             grid.put(button("Новая категория") { categoryEditor(kind) }, top = 12)
         }
+        val order=TileGroup(this@home,if(kind==Kind.EXPENSE) TileSection.EXPENSE else TileSection.INCOME,
+            categories.map { TileName(it.id,it.name) })
         val hasPlans = categories.any { (report.plans[it.id]?.signum() ?: 0) > 0 }
         categories.chunked(count).forEach { line ->
-            val cells = grid.put(row().apply { gravity = Gravity.TOP }, top = 8)
+            val cells = grid.put(row().apply { gravity = Gravity.TOP; clipChildren=false }, top = 8)
             for (index in 0 until count) {
                 val cat = line.getOrNull(index)
                 if (cat == null) {
@@ -189,8 +193,8 @@ fun MainActivity.home(report: Report): View = header(true).apply {
                     contentDescription = "${cat.name}, ${amountText(value)}" +
                         (planLabel?.let { ", ${kind.planLabel} — $it" } ?: "")
                     tap { entryEditor(cat) }
-                    setOnLongClickListener { categoryMenu(cat, plan); true }
                 }, 0, wrap, 1f, align = Gravity.TOP)
+                order.bind(cell,cat.id) { categoryActions(cat,plan) }
                 cell.put(label(cat.name, 13, ink, true, Gravity.CENTER).single().apply {
                     setLines(1)
                     minimumHeight = 20.dp

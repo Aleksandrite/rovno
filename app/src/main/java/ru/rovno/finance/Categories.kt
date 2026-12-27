@@ -7,17 +7,15 @@ import android.view.Gravity
 import android.os.Build
 import java.math.BigDecimal
 
-fun MainActivity.categoryMenu(category: Category, currentPlan: BigDecimal) {
-    val sheet = Sheet(this, "${category.icon}  ${category.name}")
-    sheet.option("История", R.drawable.ic_history) { go(Page.HISTORY, category) }
-    if (!category.debt) sheet.option("Подкатегории", R.drawable.ic_grid) { editSavedSubs(category) }
-    sheet.option("Редактировать", R.drawable.ic_edit) { categoryEditor(category.kind, category, currentPlan) }
-    sheet.option("Удалить", R.drawable.ic_delete, true) {
+internal fun MainActivity.categoryActions(category:Category,currentPlan:BigDecimal) = buildList {
+    add(TileAction("История",R.drawable.ic_history) { go(Page.HISTORY,category) })
+    if(!category.debt) add(TileAction("Подкатегории",R.drawable.ic_grid) { editSavedSubs(category) })
+    add(TileAction("Редактировать",R.drawable.ic_edit) { categoryEditor(category.kind,category,currentPlan) })
+    add(TileAction("Удалить",R.drawable.ic_delete,true) {
         confirm("Удалить категорию?", "Вы уверены, что хотите удалить «${category.name}»?", "Да, продолжить") {
             if (preferences.requireWord) confirmWord(category) else confirmEntries(category)
         }
-    }
-    sheet.show()
+    })
 }
 
 private fun MainActivity.confirmWord(category: Category) {

@@ -1,5 +1,6 @@
 package ru.rovno.finance
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -29,19 +30,35 @@ enum class Page(val title: String, val icon: Int) {
 private data class ScreenData(
     val prefs: Preferences, val at: Period, val active: List<YearMonth>,
     val report: Report?, val history: HistoryPage?, val debts: List<Debt>,
-    val subcategories: SubcategoryReport?, val points: List<ExpensePoint>?, val goals: List<Goal>
+    val subcategories: SubcategoryReport?, val points: List<ExpensePoint>?, val goals: List<Goal>, val rules: List<Schedule>,
+    val forecast: Forecast?
 )
 
 class MainActivity : Activity() {
     internal lateinit var access: AppLock
     internal val privacy by lazy { BalancePrivacy(this) }
     internal val samples by lazy { TrainingPhotos(applicationContext) }
+    private var observedDay=java.time.LocalDate.now()
+    private fun syncDay() {
+        val today=java.time.LocalDate.now()
+        if(today==observedDay) return
+        val previous=YearMonth.from(observedDay)
+        observedDay=today
+        if(page==Page.HOME && period.month==previous) period=period.copy(month=YearMonth.from(today))
+    }
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) access.protect()
+            else if(resumed && !access.blocking) {
+                syncDay()
+                if(page==Page.HOME) refresh(true)
+            }
         }
     }
+    internal var tileFocus:TileFocus?=null
+    internal var scheduleHint=false
     internal var noticesOpen = false
+    internal var noticeDrawer:NoticeDrawer?=null
     internal var focusBackup = false
     private lateinit var ledger: Ledger
     internal val receipts = ReceiptFlow(this)
@@ -138,6 +155,10 @@ class MainActivity : Activity() {
             mapOpen = savedInstanceState.getBoolean("map") && page == Page.STATS
             period = Period(YearMonth.parse(savedInstanceState.getString("period")), savedInstanceState.getBoolean("year"))
         }
+        if(savedInstanceState==null && intent?.action==DEBT_LINK) {
+            page=Page.DEBTS
+            debtFilter=1
+        }
         Appearance.apple = getPreferences(MODE_PRIVATE).getBoolean("appleEmoji", false)
         Appearance.bank = getPreferences(MODE_PRIVATE).getBoolean("bankTheme", false)
         val root = object : LinearLayout(this@MainActivity) {
@@ -173,7 +194,11 @@ class MainActivity : Activity() {
         access = AppLock(this, root)
         access.open()
         samples.resumeUploads()
-        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        })
     }
 
     @Deprecated("Storage Access Framework callback")
@@ -193,13 +218,22 @@ class MainActivity : Activity() {
         outState.putBoolean("year", period.yearMode)
     }
 
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        if(intent.action==DEBT_LINK) access.afterUnlock {
+            debtFilter=1
+            go(Page.DEBTS)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        syncDay()
         privacy.resume()
         if (!access.blocking) {
             resumeContent()
-            if(page==Page.HOME && content.childCount>0) refresh(true)
+            if((page==Page.HOME || page==Page.DEBTS) && content.childCount>0) refresh(true)
         }
     }
 
@@ -209,6 +243,8 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        pageMotion?.end()
+        tileFocus?.dismiss()
         resumed = false
         privacy.pause()
         foregroundMaps = false
@@ -218,6 +254,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == DEBT_PERMISSION && !access.blocking) refresh(true)
         if (requestCode == ExpenseLocation.REQUEST) locationEditor?.permissionChanged()
     }
 
@@ -299,6 +336,46 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    private var displayedPage:Page?=null
+    private var displayedHidden=false
+    private var pageMotion:ValueAnimator?=null
+
+    private fun replacePage(target:Page,view:View) {
+        pageMotion?.end()
+        val previous=displayedPage
+        val old=content.getChildAt(0)
+        val animate=previous!=null && previous!=target && displayedHidden==privacy.hidden &&
+            resumed && !access.blocking && content.width>0 && ValueAnimator.areAnimatorsEnabled()
+        displayedPage=target
+        displayedHidden=privacy.hidden
+        content.removeAllViews()
+        content.addView(view,fill,fill)
+        if(!animate || old==null) return
+
+        // Only the content moves. The outgoing page is decorative and cannot accept input.
+        content.overlay.add(old)
+        val shift=content.width * (if(target.ordinal>previous.ordinal) .105f else -.105f)
+        fun frame(t:Float) {
+            view.alpha=t
+            view.translationX=shift*(1f-t)
+            old.alpha=1f-t
+            old.translationX=-shift*t
+        }
+        frame(0f)
+        pageMotion=ValueAnimator.ofFloat(0f,1f).apply {
+            duration=145L
+            interpolator=android.view.animation.PathInterpolator(.2f,0f,0f,1f)
+            addUpdateListener { frame(it.animatedValue as Float) }
+            addListener(object:android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation:android.animation.Animator) {
+                    content.overlay.remove(old)
+                    pageMotion=null
+                }
+            })
+        }
+        pageMotion?.start()
+    }
+
     fun refresh(keepScroll: Boolean = false) {
         val token = ++revision
         val target = page
@@ -310,20 +387,36 @@ class MainActivity : Activity() {
         val firstRow = list?.firstVisiblePosition ?: 0
         val rowTop = list?.getChildAt(0)?.top ?: 0
         query({
+            val current=runSchedules()
+            val rules=if(target==Page.HOME) orderedPayments(current) else current
+            val debts=if(target==Page.HOME || target==Page.DEBTS || target==Page.HISTORY || target==Page.SETTINGS) {
+                debts().also { all ->
+                    runCatching { DebtReminders.sync(applicationContext,all) }
+                        .onFailure { Log.w("Rovno","Could not update debt reminders",it) }
+                }
+            } else emptyList()
             val active = if (target == Page.STATS) activeMonths() else emptyList()
             val chosen = at.withActivity(active)
-            ScreenData(preferences(), chosen, active,
-                if (target == Page.HOME || target == Page.STATS) report(chosen) else null,
+            val report=when(target) {
+                    Page.HOME -> report(chosen,tileOrder=true)
+                    Page.STATS -> report(chosen)
+                    else -> null
+                }
+            val forecast=if(target==Page.HOME) forecast(chosen,report!!,
+                forecastPrefs.getString(chosen.budgetKey,null)?.let(::parseAmount),rules=current,loans=debts)?.let { forecastSettings(it) } else null
+            ScreenData(preferences(),chosen,active,report,
                 if (target == Page.HISTORY) filter.read(this, limit = firstRow + 60) else null,
-                if (target == Page.DEBTS || target == Page.HOME) debts() else emptyList(),
+                debts,
                 if (target == Page.STATS && !showMap) subcategoryReport(chosen) else null,
-                if (showMap) expensePoints(chosen) else null, if (target == Page.GOALS) goals() else emptyList())
-        }) { (prefs, chosen, active, report, history, debts, subs, points, goals) ->
+                if (showMap) expensePoints(chosen) else null, if (target == Page.GOALS) goals() else emptyList(),rules,forecast)
+        }) { (prefs, chosen, active, report, history, debts, subs, points, goals, rules, forecast) ->
             if (token != revision) return@query
             period = chosen
             preferences = prefs
+            tileFocus?.dismiss()
+            noticeDrawer=null
             val view = when (target) {
-                Page.HOME -> if(noticesOpen) noticePage(notices(debts)) else scroll(financePage(report!!,debts))
+                Page.HOME -> scroll(financePage(report!!,debts,rules,forecast))
                 Page.STATS -> if (points != null) mapScreen(report!!, active, points)
                     else scroll(analytics(report!!, active, subs!!))
                 Page.HISTORY -> historyScreen(history!!, firstRow, rowTop)
@@ -331,9 +424,9 @@ class MainActivity : Activity() {
                 Page.DEBTS -> scroll(debtPage(debts))
                 Page.SETTINGS -> scroll(settings())
             }
-            content.removeAllViews()
-            content.addView(view, fill, fill)
+            replacePage(target,view)
             if(target==Page.HOME) view.setOnScrollChangeListener { _,_,_,_,_ -> syncStatusBar() }
+            if(target==Page.HOME && noticesOpen) noticeDrawer?.restore()
             syncStatusBar()
             if (y != 0 && view is ScrollView) view.post { view.scrollTo(0, y) }
             renderNav()
@@ -370,7 +463,8 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             access.blocking -> access.back()
-            noticesOpen -> go(Page.HOME)
+            tileFocus!=null -> tileFocus?.dismiss()
+            noticeDrawer?.showing==true -> noticeDrawer?.close()
             page == Page.STATS && mapOpen -> go(Page.STATS)
             page == Page.HISTORY && historyFilter.query.isNotEmpty() -> openHistory(historyFilter.copy(query = ""))
             page == Page.HISTORY && (historyFilter.category != null || historyFilter.subcategory != null) -> go(previousPage)

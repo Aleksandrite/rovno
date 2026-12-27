@@ -109,7 +109,7 @@ class FinanceUpdateTest {
             sql.version=4
         }
         Ledger(ctx,"older.db").use { db ->
-            assertEquals(13, db.readableDatabase.version)
+            assertEquals(16, db.readableDatabase.version)
             assertEquals("0042",db.preferences().defaultCard?.digits)
             assertEquals(2,db.categories().count { it.debt })
             assertEquals(listOf("Займ"),db.categories().single { it.id==41L }.subcategories)

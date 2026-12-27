@@ -27,6 +27,7 @@ internal class BalancePrivacy(private val host: MainActivity) : SensorEventListe
         if (hidden == value) return
         prefs.edit().putBoolean("hidden", value).apply()
         listen()
+        host.access.sheets.toList().forEach { it.privacyChanged?.invoke() }
         if (!host.access.blocking) host.refresh(true)
     }
 

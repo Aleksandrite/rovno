@@ -49,7 +49,8 @@ internal fun MainActivity.recoveryDialog(key:String, then:()->Unit) {
         typeface = android.graphics.Typeface.MONOSPACE
         letterSpacing = .16f
     },top=8)
-    val check = sheet.body.put(keyInput().apply { hint = "Введите 6 символов с учётом регистра" },top=8)
+    sheet.text("Введите эти символы с учётом регистра.")
+    val check = sheet.body.put(keyInput().apply { hint = "6 символов" },top=8)
     val confirm = sheet.action("Я сохранил ключ") {
         if(check.text.toString().trim()!=key.takeLast(6)) return@action message("Проверьте последние 6 символов")
         sheet.close()

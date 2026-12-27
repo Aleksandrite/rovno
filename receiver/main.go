@@ -23,10 +23,11 @@ const maxFiles = 10000
 const maxDisk = 1 << 30
 
 type receiver struct {
-	dir   string
-	mu    sync.Mutex
-	count atomic.Int64
-	last  time.Time
+	dir     string
+	mu      sync.Mutex
+	reading atomic.Int32
+	count   atomic.Int64
+	last    time.Time
 }
 
 func newReceiver(dir string) (*receiver, error) {
@@ -66,6 +67,19 @@ func (s *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(413)
 		return
 	}
+	// Bound simultaneous uploads without reserving the single JPEG decoder
+	// while a client is still sending bytes.
+	if s.reading.Add(1) > 4 {
+		s.reading.Add(-1)
+		w.WriteHeader(429)
+		return
+	}
+	defer s.reading.Add(-1)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPhoto))
+	if err != nil || int64(len(raw)) != r.ContentLength {
+		w.WriteHeader(400)
+		return
+	}
 	if !s.mu.TryLock() {
 		w.WriteHeader(429)
 		return
@@ -76,11 +90,6 @@ func (s *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.last = time.Now()
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPhoto))
-	if err != nil || int64(len(raw)) != r.ContentLength {
-		w.WriteHeader(400)
-		return
-	}
 	config, err := jpeg.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || config.Width > 5300 || config.Height > 5300 || config.Width*config.Height > 5_000_000 {
 		w.WriteHeader(422)

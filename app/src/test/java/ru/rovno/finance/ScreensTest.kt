@@ -35,6 +35,488 @@ import java.time.LocalDateTime
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
 class ScreensTest {
+    @Test @Config(qualifiers="ru-rRU-w320dp-h760dp-port-xhdpi")
+    fun forecastNarrowChat() {
+        val today=java.time.LocalDate.now()
+        val data=Forecast(Period(),today,null,"28530.14".toBigDecimal(),"60730.76".toBigDecimal(),
+            List(25) { "4343.85".toBigDecimal() },listOf(5000.toBigDecimal()),previousWeek="7703.97".toBigDecimal())
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Задать лимит")!=null }
+            host.forecastChat(data)
+            fun waitForReply()=repeat(23) { ui.idleFor(Duration.ofMillis(40)) }
+            fun send(text:String) {
+                dialogRoot.click("Отправить · "+text)
+                waitForReply()
+            }
+            waitForReply()
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("4\u00a0343.85\u00a0₽") })
+            capture(dialogRoot,"budget-narrow",320,760)
+            send("Лимит — 89 260.9 ₽")
+            assertNotNull(dialogRoot.find("Хранитель"))
+            assertNull(dialogRoot.find("Назад"))
+            assertNull(dialogRoot.find("Дальше"))
+            capture(dialogRoot,"budget-keeper",320,760)
+            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.startsWith("В пределах установленного лимита") }
+            assertTrue(keeper.text.endsWith("Какую сумму фиксируем?"))
+            for(amount in listOf("60\u00a0730.76\u00a0₽","12\u00a0146.15\u00a0₽")) {
+                val pos=keeper.text.indexOf(amount)
+                assertTrue(pos>=0)
+                assertEquals(keeper.layout.getLineForOffset(pos),keeper.layout.getLineForOffset(pos+amount.lastIndex))
+            }
+            send("Отложу 12 146.15 ₽")
+            assertNotNull(dialogRoot.find("Ого, за неделю на 2\u00a0703.97\u00a0₽ меньше, чем за прошлую"))
+            assertNotNull(dialogRoot.find("Красиво сэкономили 👏"))
+            assertNotNull(dialogRoot.find("Планируете крупную покупку, которую ещё не учли?"))
+            val scroll=dialogRoot.all().filterIsInstance<ScrollView>().first()
+            assertTrue(scroll.scrollY+scroll.height>=scroll.getChildAt(0).height)
+            capture(dialogRoot,"budget-week",320,760)
+            send("Да, планирую")
+            assertNotNull(dialogRoot.find("Отправить · Оставлю 9 716.92 ₽"))
+            assertNotNull(dialogRoot.find("Отправить · Оставлю 4 858.46 ₽"))
+            capture(dialogRoot,"budget-sums",320,760)
+            val year=BudgetDialogue(data.copy(period=Period(yearMode=true)))
+            year.restore(host)
+            assertEquals(BudgetStep.LIMIT,year.step)
+            val growth=BudgetDialogue(data.copy(week=listOf("10407.94".toBigDecimal())))
+            assertTrue(growth.question(BudgetStep.PURCHASE,false,false).contains("2\u00a0703.97\u00a0₽ больше"))
+            assertFalse(growth.question(BudgetStep.PURCHASE,false,true).contains("703"))
+            dialogRoot.click("Закрыть")
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun forecastLoanChat() {
+        val today=java.time.LocalDate.now()
+        val inc=Category(17,Kind.INCOME,"Долг","🤝",debt=true)
+        val out=inc.copy(id=18,kind=Kind.EXPENSE)
+        val entry=Entry(9,inc,3500.toBigDecimal(),today.minusDays(4).atStartOfDay())
+        val payment=entry.copy(id=10,category=out,amount=500.toBigDecimal(),time=today.minusDays(1).atStartOfDay())
+        val alex=Debt(entry,"Александр",today.plusDays(2),listOf(payment))
+        val anna=Debt(entry.copy(id=11),"Анна",null,emptyList())
+        val data=Forecast(Period(),today,null,5000.toBigDecimal(),15000.toBigDecimal(),
+            List(12) { 900.toBigDecimal() },emptyList(),scheduled=2000.toBigDecimal(),
+            debts=listOf(alex,anna,Debt(entry.copy(id=12,category=out),"Иван",null,emptyList()),
+                Debt(entry.copy(id=13),"Егор",null,listOf(payment.copy(amount=entry.amount)))))
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Задать лимит")!=null }
+            fun frames(n:Int=23)=repeat(n) { ui.idleFor(Duration.ofMillis(40)) }
+            fun send(text:String) {
+                dialogRoot.click("Отправить · "+text)
+                frames()
+            }
+            fun contains(text:String)=dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains(text) }
+            host.forecastChat(data)
+            frames()
+            assertTrue(contains("регулярные платежи"))
+            send("Лимит — 20 000 ₽")
+            assertTrue(contains("Александр"))
+            assertTrue(contains(3000.toBigDecimal().chatRubles()))
+            capture(dialogRoot,"budget-loan",393,852)
+            val timeline=dialogRoot.all().filterIsInstance<ScrollView>().first().getChildAt(0) as ViewGroup
+            val reply=timeline.getChildAt(1)
+            assertEquals(10.dp,reply.top-timeline.getChildAt(0).bottom)
+            assertEquals(10.dp,timeline.getChildAt(2).top-reply.bottom)
+            dialogRoot.click("Скрыть суммы")
+            frames()
+            assertFalse(contains(3000.toBigDecimal().chatRubles()))
+            dialogRoot.click("Показать суммы")
+            frames()
+            send("Да, отложим")
+            assertTrue(contains("Анна"))
+            dialogRoot.click("Закрыть")
+            frames()
+            host.forecastChat(data)
+            frames()
+            send("Пока нет")
+            assertFalse(contains("Егор") || contains("Иван"))
+            assertTrue(contains(10000.toBigDecimal().chatRubles()))
+            send("Не откладывать — 0 ₽")
+            send("Не планирую")
+            frames(44)
+            assertTrue(dialogRoot.all().first { it.contentDescription?.startsWith("Выбрать · Балансирующий")==true }.performClick())
+            frames()
+            val active=host.forecastSettings(data.copy(limit=20000.toBigDecimal()))
+            assertEquals(setOf(9L),active.reservedDebtIds)
+            assertEquals("3000",active.debtReserve.exact())
+            val repayment=payment.copy(id=15,amount=800.toBigDecimal(),time=today.atStartOfDay())
+            val changed=active.copy(spent=5800.toBigDecimal(),balance=14200.toBigDecimal(),week=listOf(repayment.amount),
+                debts=listOf(alex.copy(payments=alex.payments+repayment)))
+            assertEquals("2200",changed.debtReserve.exact())
+            assertEquals(active.allowance(SpendingMode.BALANCED),changed.allowance(SpendingMode.BALANCED))
+            val paid=changed.copy(debts=listOf(alex.copy(payments=listOf(payment.copy(amount=entry.amount)))))
+            assertEquals("0",paid.debtReserve.exact())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun forecastPostedAndScheduledDoNotOverlap() {
+        val today=java.time.LocalDate.of(2026,12,22)
+        val period=Period(java.time.YearMonth.from(today))
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val expense=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }
+            val salary=db.categories().first { it.kind==Kind.INCOME && !it.debt }
+            db.saveEntry(Entry(0,salary,20000.toBigDecimal(),today.atStartOfDay()))
+            val bill=Schedule("МТС",expense,1000.toBigDecimal(),today,automatic=true,subcategory="МТС")
+            db.saveSchedule(bill)
+            db.saveSchedule(bill.copy(title="Интернет",due=today.plusDays(2),automatic=false,subcategory=""))
+            db.saveSchedule(bill.copy(title="Зарплата",category=salary,due=today.plusDays(1)))
+            fun forecast()=db.forecast(period,db.report(period),12000.toBigDecimal(),today)!!
+            val pending=forecast()
+            assertEquals("2000",pending.scheduled.exact())
+            assertEquals("1000",pending.allowance(SpendingMode.FREE)!!.exact())
+            db.runSchedules(today)
+            val booked=forecast()
+            assertEquals("1000",booked.scheduled.exact())
+            assertEquals("1000",booked.regularToday.exact())
+            assertEquals("1000",booked.allowance(SpendingMode.FREE)!!.exact())
+            db.saveEntry(Entry(0,expense,1000.toBigDecimal(),today.plusDays(2).atStartOfDay(),comment="Интернет"))
+            db.saveEntry(Entry(0,expense,350.toBigDecimal(),today.atTime(12,0)))
+            val manual=forecast()
+            assertEquals("0",manual.scheduled.exact())
+            assertEquals("1000",manual.bookedAhead.exact())
+            assertEquals("650",manual.allowance(SpendingMode.FREE)!!.exact())
+        }
+    }
+
+    @Test fun forecastSwipesAndPrivacy() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val now=LocalDateTime.now()
+        Ledger(ctx).use { db ->
+            val expense=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }
+            val salary=db.categories().first { it.kind==Kind.INCOME && !it.debt }
+            db.saveEntry(Entry(0,salary,60730.toBigDecimal(),now.minusDays(6)))
+            listOf(980,1210,680,870,1350,420,740).forEachIndexed { i,n ->
+                db.saveEntry(Entry(0,expense,n.toBigDecimal(),now.minusDays(minOf(6L-i,now.dayOfMonth-1L))))
+            }
+            db.saveSchedule(Schedule("Перевод другому",expense,750.toBigDecimal(),now.toLocalDate().withDayOfMonth(1).plusMonths(1).plusDays(2)))
+            db.saveSchedule(Schedule("Интернет",expense,650.toBigDecimal(),now.toLocalDate().withDayOfMonth(1).plusMonths(1).plusDays(3)))
+            db.saveSchedule(Schedule("Аренда",expense,11000.toBigDecimal(),now.toLocalDate().withDayOfMonth(1).plusMonths(1).plusDays(4)))
+            val p=Period()
+            val future=now.withDayOfMonth(1).plusMonths(1)
+            db.saveEntry(Entry(0,salary,100000.toBigDecimal(),future))
+            val year=p.copy(yearMode=true)
+            val snapshot=db.forecast(year,db.report(year),200000.toBigDecimal())!!
+            assertEquals("54480",snapshot.balance.exact())
+            assertNull(db.forecast(p.shift(-1),db.report(p),null))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<ViewGroup>(android.R.id.content)
+        await { root.find("Задать лимит")!=null }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+        try {
+            fun frames(count:Int=21)=repeat(count) { ui.idleFor(Duration.ofMillis(40)) }
+            fun open() {
+                root.click("Обсудить прогноз")
+                assertNotNull(dialogRoot.find("Строим бюджет 🧱"))
+                assertNotNull(dialogRoot.find("4 участника"))
+                assertEquals(fill,dialog.window!!.attributes.height)
+                frames(10)
+            }
+            fun send(text:String) {
+                dialogRoot.click("Отправить · "+text)
+                frames()
+            }
+            fun choose() {
+                frames(45)
+                assertNotNull(dialogRoot.find("Щедрый"))
+                val offer=dialogRoot.all().first { it.contentDescription?.startsWith("Выбрать · Балансирующий")==true }
+                assertTrue(offer.performClick())
+                frames(2)
+            }
+            open()
+            capture(dialogRoot,"budget-start")
+            send("Своя сумма")
+            dialogRoot.all().filterIsInstance<EditText>().first().setText("14250")
+            dialogRoot.click("Закрыть")
+            open()
+            assertEquals("14250",parseAmount(dialogRoot.all().filterIsInstance<EditText>().first().value)?.exact())
+            dialogRoot.click("Ответить")
+            frames(5)
+            val indicator=dialogRoot.find("Хранитель печатает") as ViewGroup
+            capture(dialogRoot,"budget-typing")
+            fun highestDot()=(2..4).minBy { indicator.getChildAt(it).translationY }
+            assertEquals(2,highestDot())
+            frames(4)
+            assertEquals(3,highestDot())
+            frames(3)
+            assertEquals(4,highestDot())
+            frames(10)
+            assertNull(dialogRoot.find("Хранитель печатает"))
+            assertNotNull(dialogRoot.find("Отправить · Отложу 1 600 ₽"))
+            assertNotNull(dialogRoot.find("Отправить · Не откладывать — 0 ₽"))
+            assertEquals(4,dialogRoot.all().count { it.contentDescription?.startsWith("Отправить · ")==true })
+            val options=dialogRoot.all().filter { it.contentDescription?.startsWith("Отправить · ")==true }.toList()
+            assertTrue(options.zipWithNext().all { (a,b) -> b.top-a.bottom in 1.dp..4.dp })
+            capture(dialogRoot,"budget-reserve")
+            send("Давай поподробнее")
+            assertNotNull(dialogRoot.find("Отложу меньше"))
+            dialogRoot.click("Закрыть")
+            assertNull(ctx.forecastPrefs.getString(Period().budgetKey,null))
+            open()
+            assertNotNull(dialogRoot.find("Отложу меньше"))
+            send("Отложу меньше")
+            val input=dialogRoot.all().filterIsInstance<EditText>().first()
+            input.setText("1600")
+            dialogRoot.click("Ответить")
+            assertNotNull(input.error)
+            input.setText("1200")
+            dialogRoot.click("Ответить")
+            dialogRoot.click("Закрыть")
+            frames()
+            open()
+            assertNotNull(dialogRoot.find("Отложу 1\u00a0200\u00a0₽"))
+            assertNotNull(dialogRoot.find("Да, планирую"))
+            send("Давай поподробнее")
+            send("Да, планирую")
+            assertNotNull(dialogRoot.find("Отправить · Оставлю 1 360 ₽"))
+            assertNotNull(dialogRoot.find("Отправить · Оставлю 680 ₽"))
+            send("Давай поподробнее")
+            capture(dialogRoot,"budget-purchase")
+            dialogRoot.click("Скрыть суммы")
+            frames()
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().none { it.text.contains("1\u00a0360") || it.text.contains("14\u00a0250") })
+            assertNull(dialogRoot.find("Отправить · Оставлю 680 ₽"))
+            dialogRoot.click("Показать суммы")
+            frames()
+            send("Оставлю 680 ₽")
+            send("Без запаса")
+            choose()
+            await { frames(1); root.find("Режим расходов · Балансирующий")!=null }
+            val key=Period().budgetKey
+            assertEquals("14250",ctx.forecastPrefs.getString(key,null))
+            assertEquals("1200",ctx.forecastPrefs.getString(key+".savings",null))
+            assertEquals("680",ctx.forecastPrefs.getString(key+".upcoming",null))
+            capture(root,"daily-budget")
+            val picker=root.find("Режим расходов · Балансирующий")!!
+            Touch(root,picker).apply {
+                send(MotionEvent.ACTION_DOWN)
+                send(MotionEvent.ACTION_MOVE,dx=-100.dp)
+                send(MotionEvent.ACTION_UP,dx=-100.dp)
+                finish()
+            }
+            assertNotNull(root.find("Режим расходов · Щедрый"))
+            assertEquals("FREE",ctx.forecastPrefs.getString("mode",null))
+            host.privacy.setHidden(true)
+            await { frames(1); root.find("Показать суммы")!=null }
+            capture(root,"daily-budget-hidden")
+            host.privacy.setHidden(false)
+            await { frames(1); root.find("Скрыть суммы")!=null }
+            open()
+            fun checkActions() {
+                val actions=dialogRoot.all().mapNotNull { it.contentDescription?.toString() }
+                    .filter { it.startsWith("Отправить · ") }.toList()
+                assertEquals(listOf("Отправить · Убрать","Отправить · Изменить"),actions)
+                assertNull(dialogRoot.find("Назад"))
+                assertNull(dialogRoot.find("Дальше"))
+            }
+            checkActions()
+            capture(dialogRoot,"budget-manage")
+            send("Изменить")
+            send("Давай поподробнее")
+            assertNotNull(dialogRoot.find("Отправить · Понятно, берём 60 730 ₽"))
+            send("Понятно, берём 60 730 ₽")
+            dialogRoot.click("Закрыть")
+            assertEquals("14250",ctx.forecastPrefs.getString(key,null))
+            open()
+            checkActions()
+            send("Изменить")
+            send("Не откладывать — 0 ₽")
+            send("Не планирую")
+            send("Без запаса")
+            frames(45)
+            capture(dialogRoot,"budget-offers")
+            send("Начать заново")
+            send("Своя сумма")
+            dialogRoot.all().filterIsInstance<EditText>().first().setText("5250")
+            dialogRoot.click("Ответить")
+            frames()
+            assertNull(dialogRoot.find("Отправить · Не откладывать — 0 ₽"))
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains(4250.toBigDecimal().chatRubles()) })
+            capture(dialogRoot,"budget-over")
+            send("Изменить сумму")
+            dialogRoot.all().filterIsInstance<EditText>().first().setText("6250")
+            dialogRoot.click("Ответить")
+            frames()
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("ровно ваш лимит") })
+            send("Оставить лимит")
+            await { frames(1); root.find("Как вернуться к плану")!=null }
+            open()
+            checkActions()
+            send("Убрать")
+            assertNull(ctx.forecastPrefs.getString(key,null))
+            await { frames(1); root.find("Задать лимит")!=null }
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private inner class Touch(val root:View,val source:View) {
+        private val down=SystemClock.uptimeMillis()
+        fun send(action:Int,at:View=source,dx:Int=0,dy:Int=0) {
+            val pos=IntArray(2)
+            val origin=IntArray(2)
+            at.getLocationOnScreen(pos)
+            root.getLocationOnScreen(origin)
+            val e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,
+                pos[0]-origin[0]+at.width/2f+dx,pos[1]-origin[1]+at.height/2f+dy,0)
+            root.dispatchTouchEvent(e)
+            e.recycle()
+        }
+        fun hold() {
+            send(MotionEvent.ACTION_DOWN)
+            ui.idleFor(Duration.ofMillis(810))
+        }
+        fun finish() { ui.idleFor(Duration.ofMillis(360)) }
+    }
+
+    @Test fun categoryTileMenuAndDrag() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<ViewGroup>(android.R.id.content)
+        await { root.find("Покупки")?.width ?: 0 > 0 }
+        val scroll=host.content.getChildAt(0) as ScrollView
+        scroll.scrollTo(0,320.dp)
+        val source=root.find("Покупки")!!.parent as View
+        val first=source.parent as ViewGroup
+        val second=root.find("Дом")!!.parent.parent as ViewGroup
+        val dest=second.getChildAt(1)
+        val dx=dest.left-source.left
+        val dy=second.top-first.top
+        Touch(root,source).apply {
+            hold()
+            assertNotNull(host.tileFocus)
+            send(MotionEvent.ACTION_UP)
+            finish()
+            assertNull(root.find("Переместить"))
+            assertTrue(root.find("Редактировать")!!.isShown)
+            assertNull(dialogRootOrNull())
+            capture(root,"tile-menu")
+            send(MotionEvent.ACTION_DOWN,dx=180.dp)
+            send(MotionEvent.ACTION_UP,dx=180.dp)
+            finish()
+            assertNull(host.tileFocus)
+        }
+        Touch(root,source).apply {
+            hold()
+            send(MotionEvent.ACTION_MOVE,dx=dx,dy=dy)
+            ui.idleFor(Duration.ofMillis(240))
+            assertFalse(root.find("Редактировать")!!.isShown)
+            assertTrue(dest.translationX<0f)
+            capture(root,"tile-drag")
+            send(MotionEvent.ACTION_UP,dy=-700.dp)
+            finish()
+            assertSame(source,first.getChildAt(0))
+            assertEquals(0f,dest.translationX,0f)
+        }
+        Touch(root,source).apply {
+            hold()
+            send(MotionEvent.ACTION_MOVE,dx=dx,dy=dy)
+            send(MotionEvent.ACTION_UP,dx=dx,dy=dy)
+            finish()
+            assertNull(host.tileFocus)
+            assertSame(source,second.getChildAt(1))
+            assertNull(dialogRootOrNull())
+        }
+        host.selectPeriod(host.period.shift(-1))
+        await { root.find("Покупки")?.parent!==source && root.find("Покупки")!=null }
+        val moved=root.find("Покупки")!!.parent as View
+        assertSame(moved,(root.find("Здоровье")!!.parent.parent as ViewGroup).getChildAt(1))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun paymentTileSwipeAndGrid() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val expense=db.categories().first()
+            listOf("Интернет","Аренда","Музыка","Фитнес").forEachIndexed { i,title ->
+                db.saveSchedule(Schedule(title,expense,(500+i*100).toBigDecimal(),java.time.LocalDate.now().plusDays(i+1L)))
+            }
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<ViewGroup>(android.R.id.content)
+        await { (root.find("Аренда")?.width ?: 0)>0 }
+        val deck=root.all().filterIsInstance<ScheduleDeck>().single()
+        val scroller=deck.getChildAt(0) as android.widget.HorizontalScrollView
+        val rail=scroller.getChildAt(0) as ViewGroup
+        val first=rail.getChildAt(0)
+        val width=rail.getChildAt(1).left-first.left
+        Touch(root,rail.getChildAt(1)).apply {
+            send(MotionEvent.ACTION_DOWN)
+            send(MotionEvent.ACTION_MOVE,dx=-45.dp)
+            send(MotionEvent.ACTION_MOVE,dx=-90.dp)
+            ui.idleFor(Duration.ofMillis(800))
+            assertNull(host.tileFocus)
+            assertTrue(scroller.scrollX>0)
+            send(MotionEvent.ACTION_UP,dx=-90.dp)
+            finish()
+        }
+        scroller.scrollTo(0,0)
+        Touch(root,first).apply {
+            hold()
+            assertSame(first,host.tileFocus?.source)
+            assertNull(root.find("Переместить"))
+            capture(root,"payment-menu")
+            send(MotionEvent.ACTION_MOVE,dx=width)
+            send(MotionEvent.ACTION_UP,dx=width)
+            finish()
+            assertSame(first,rail.getChildAt(1))
+            assertEquals(0,scroller.scrollX)
+        }
+        root.click("Развернуть регулярные операции")
+        ui.idleFor(Duration.ofMillis(330))
+        val grid=deck.getChildAt(1) as ViewGroup
+        val row=grid.getChildAt(1) as ViewGroup
+        val picked=grid.find("Интернет")!!.parent as View
+        Touch(root,picked).apply {
+            hold()
+            val dy=row.top-grid.getChildAt(0).top
+            send(MotionEvent.ACTION_MOVE,dy=dy)
+            send(MotionEvent.ACTION_UP,dy=dy)
+            finish()
+            assertSame(picked,row.getChildAt(1))
+            assertSame(first,rail.getChildAt(3))
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun singleTileAndAccessibleOrder() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            db.saveSchedule(Schedule("Интернет",db.categories().first(),450.toBigDecimal(),java.time.LocalDate.now()))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<ViewGroup>(android.R.id.content)
+        await { (root.find("Интернет")?.width ?: 0)>0 }
+        Touch(root,root.find("Интернет")!!.parent as View).apply {
+            hold()
+            send(MotionEvent.ACTION_MOVE,dx=70.dp)
+            send(MotionEvent.ACTION_UP,dx=70.dp)
+            finish()
+            assertNull(root.find("Переместить"))
+            assertTrue(root.find("Удалить шаблон")!!.isShown)
+        }
+        host.onBackPressed()
+        assertNull(host.tileFocus)
+        root.click("Настройки")
+        await { root.find("Внешний вид")!=null }
+        ui.idleFor(Duration.ofMillis(200))
+        assertNull(root.find("Порядок плиток"))
+        assertEquals(1f,host.content.getChildAt(0).alpha)
+        assertEquals(0f,host.content.getChildAt(0).translationX)
+        controller.pause().stop().destroy()
+    }
+
     @Test fun recoveryKeyConfirmation() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         val host=controller.get()
@@ -163,6 +645,300 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    private fun View.pull(action:Int,y:Int) {
+        val now=SystemClock.uptimeMillis()
+        val e=MotionEvent.obtain(now,now,action,80f,y.dp.toFloat(),0)
+        dispatchTouchEvent(e)
+        e.recycle()
+    }
+
+    @Test fun curtainTracksTheHandleAndClosesOverTheSamePage() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<View>(android.R.id.content)
+        await { root.find("Уведомления")!=null }
+        val home=host.content.getChildAt(0)
+        val strip=host.noticeDrawer!!.strip
+        strip.pull(MotionEvent.ACTION_DOWN,10)
+        strip.pull(MotionEvent.ACTION_MOVE,188)
+        capture(root,"curtain-drag")
+        val layer=host.content.getChildAt(1) as ViewGroup
+        assertEquals(226.dp.toFloat(),layer.height+layer.translationY,1f)
+        assertEquals(0f,layer.translationY+layer.getChildAt(0).translationY,.1f)
+        assertEquals(0,home.scrollY)
+        strip.pull(MotionEvent.ACTION_CANCEL,188)
+        ui.idleFor(Duration.ofMillis(320))
+        assertEquals(1,host.content.childCount)
+        root.click("Уведомления")
+        ui.idleFor(Duration.ofMillis(320))
+        val close=root.find("Закрыть")!!.parent as View
+        close.pull(MotionEvent.ACTION_DOWN,200)
+        close.pull(MotionEvent.ACTION_MOVE,135)
+        assertEquals(-65.dp.toFloat(),host.content.getChildAt(1).translationY,1f)
+        close.pull(MotionEvent.ACTION_UP,135)
+        ui.idleFor(Duration.ofMillis(320))
+        assertFalse(host.noticesOpen)
+        assertSame(home,host.content.getChildAt(0))
+        assertEquals(1,host.content.childCount)
+        root.click("Уведомления")
+        ui.idleFor(Duration.ofMillis(320))
+        host.onBackPressed()
+        ui.idleFor(Duration.ofMillis(320))
+        assertEquals(1,host.content.childCount)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun paymentsScrollAndExpand() {
+        val ctx=RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            val expense=db.categories().first()
+            val today=java.time.LocalDate.now()
+            for((i,pair) in listOf("Интернет" to 650,"Аренда" to 25000,"Музыка" to 299,"Фитнес" to 1900,
+                "Связь" to 450,"Квартира" to 5200).withIndex()) {
+                db.saveSchedule(Schedule(pair.first,expense,pair.second.toBigDecimal(),today.plusDays(i+1L)))
+            }
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<View>(android.R.id.content)
+        await { root.find("Развернуть регулярные операции")!=null }
+        assertNull(root.find("Все"))
+        capture(root,"payments-rail")
+        val deck=root.all().filterIsInstance<ScheduleDeck>().single()
+        val initial=deck.height
+        val scroller=deck.getChildAt(0) as android.widget.HorizontalScrollView
+        val tiles=scroller.getChildAt(0) as ViewGroup
+        assertEquals(6,tiles.childCount)
+        assertTrue(initial>=90.dp)
+        assertTrue(tiles.getChildAt(1).right<deck.width)
+        assertTrue(tiles.getChildAt(2).left<deck.width && tiles.getChildAt(2).right>deck.width)
+        assertTrue(scroller.canScrollHorizontally(1))
+        scroller.scrollTo(120.dp,0)
+        assertTrue(scroller.canScrollHorizontally(-1))
+        val grip=deck.handle
+        grip.pull(MotionEvent.ACTION_DOWN,12)
+        grip.pull(MotionEvent.ACTION_MOVE,62)
+        capture(root,"payments-partial")
+        assertEquals(initial+50.dp,deck.height)
+        grip.pull(MotionEvent.ACTION_UP,62)
+        ui.idleFor(Duration.ofMillis(320))
+        assertNull(root.find("Свернуть"))
+        capture(root,"payments-grid")
+        assertTrue(deck.height>=initial*3)
+        assertEquals(3,(deck.getChildAt(1) as ViewGroup).childCount)
+        assertEquals(0,(host.content.getChildAt(0) as ScrollView).scrollY)
+        grip.pull(MotionEvent.ACTION_DOWN,80)
+        grip.pull(MotionEvent.ACTION_MOVE,12)
+        grip.pull(MotionEvent.ACTION_UP,12)
+        ui.idleFor(Duration.ofMillis(320))
+        assertEquals(initial,deck.height)
+        assertEquals(120.dp,scroller.scrollX)
+        root.click("Развернуть регулярные операции")
+        ui.idleFor(Duration.ofMillis(320))
+        assertTrue(deck.height>initial)
+        root.click("Свернуть регулярные операции")
+        ui.idleFor(Duration.ofMillis(320))
+        assertEquals(initial,deck.height)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun thirdPaymentHintRevealsOneRowAndReturns() {
+        val ctx=RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            val expense=db.categories().first()
+            listOf("Интернет","Аренда","Музыка").forEachIndexed { index,title ->
+                db.saveSchedule(Schedule(title,expense,650.toBigDecimal(),
+                    java.time.LocalDate.now().plusDays(index+1L)))
+            }
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<View>(android.R.id.content)
+        await { root.find("Развернуть регулярные операции")!=null }
+        val original=root.all().filterIsInstance<ScheduleDeck>().single()
+        assertEquals(1,original.childCount)
+        // Advance the frame clock explicitly to observe both halves of the hint.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+        try {
+            host.scheduleHint=true
+            host.refresh(true)
+            await { root.all().filterIsInstance<ScheduleDeck>().singleOrNull()?.let { it!==original }==true }
+            val deck=root.all().filterIsInstance<ScheduleDeck>().single()
+            ui.idleFor(Duration.ofMillis(30))
+            val rail=deck.getChildAt(0) as android.widget.HorizontalScrollView
+            val base=rail.height
+            assertTrue(base>0)
+            repeat(30) { ui.idleFor(Duration.ofMillis(25)) }
+            val halfway=deck.height
+            assertTrue("base=$base, halfway=$halfway",halfway in (base+25.dp)..(base+75.dp))
+            repeat(30) { ui.idleFor(Duration.ofMillis(25)) }
+            val grid=deck.getChildAt(1) as ViewGroup
+            assertEquals(2,grid.childCount)
+            assertTrue(grid.find("Музыка")!!.isShown)
+            assertEquals(grid.height.toFloat(),deck.height.toFloat(),2f)
+            assertNull(root.find("Свернуть"))
+            repeat(30) { ui.idleFor(Duration.ofMillis(25)) }
+            assertEquals(halfway.toFloat(),deck.height.toFloat(),10.dp.toFloat())
+            ui.idleFor(Duration.ofMillis(830))
+            assertEquals(base,deck.height)
+            assertFalse(grid.isShown)
+            assertTrue(rail.canScrollHorizontally(1))
+            assertFalse(host.scheduleHint)
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun financeScheduleFromHistory() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val now=LocalDateTime.now()
+        Ledger(ctx).use { db ->
+            val expense=db.categories().first()
+            val salary=db.categories().first { it.kind==Kind.INCOME && !it.debt }
+            db.saveEntry(Entry(0,salary,96000.toBigDecimal(),now.minusDays(4),comment="Зарплата"))
+            listOf("Интернет" to 650,"Аренда" to 25000,"Фитнес" to 1900).forEachIndexed { index,(title,value) ->
+                db.saveEntry(Entry(0,expense,value.toBigDecimal(),now.minusDays(index+1L),comment=title,card="Основная"))
+            }
+            db.saveSchedule(Schedule("Связь",expense,450.toBigDecimal(),now.toLocalDate().plusDays(2)))
+            db.saveSchedule(Schedule("Музыка",expense,299.toBigDecimal(),now.toLocalDate().plusDays(7)))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host=controller.get()
+        val root=host.findViewById<View>(android.R.id.content)
+        await { root.find("Музыка")!=null }
+        capture(root,"finance-repeats")
+        root.click("Добавить регулярную операцию")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Интернет")!=null }
+        capture(dialogRoot,"repeat-history")
+        dialogRoot.click("Аренда")
+        assertNotNull(dialogRoot.find("Повторять платёж · 25 000 ₽"))
+        dialogRoot.click("Вручную")
+        capture(dialogRoot,"repeat-manual")
+        dialogRoot.click("Из истории")
+        assertNotNull(dialogRoot.find("Повторять платёж · 25 000 ₽"))
+        dialogRoot.click("Найти операцию")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("зарп")
+        ui.idleFor(Duration.ofMillis(240))
+        await { dialogRoot.find("Зарплата")!=null }
+        dialogRoot.click("Зарплата")
+        assertNotNull(dialogRoot.find("Повторять платёж · 96 000 ₽"))
+        dialogRoot.click("Интернет")
+        dialogRoot.click("Повторять платёж · 650 ₽")
+        await { dialogRootOrNull()==null && root.find("Развернуть регулярные операции")!=null }
+        assertNull(root.find("Все"))
+        assertFalse(root.find("Регулярные операции")!!.performClick())
+        assertNull(dialogRootOrNull())
+        Ledger(ctx).use { db ->
+            val added=db.schedules().single { it.title=="Интернет" }
+            assertEquals("Основная",added.card)
+            assertFalse(added.automatic)
+            assertEquals(4,db.history().size)
+            assertEquals(now.minusDays(1).toLocalDate().plusMonths(1),added.due)
+        }
+        host.privacy.setHidden(true)
+        await { root.find("450 ₽")==null && root.find("Музыка")!=null }
+        root.click("Добавить регулярную операцию")
+        await { dialogRootOrNull()!=null }
+        assertNotNull(dialogRoot.find("Создать повтор"))
+        assertNull(dialogRoot.find("650 ₽"))
+        dialogRoot.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun financeScheduleSubcategories() {
+        val ctx=RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            val mobile=db.categories().single { it.isMobile() }
+            db.saveSchedule(Schedule("Связь",mobile,450.toBigDecimal(),LocalDateTime.now().toLocalDate().plusDays(1),subcategory="Билайн"))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Билайн")!=null }
+        root.click("Добавить регулярную операцию")
+        await { dialogRootOrNull()!=null }
+        val fields=dialogRoot.all().filterIsInstance<EditText>().toList()
+        fields[0].setText("450")
+        fields[1].setText("Связь")
+        dialogRoot.click("Категория")
+        dialogRoot.click("Расход · Связь")
+        dialogRoot.click("Дополнительно")
+        dialogRoot.click("Подкатегория")
+        await { dialogRoot.find("МТС")!=null }
+        for(operator in listOf("Билайн","МегаФон","T2","Yota","Т-Мобайл","СберМобайл","Ростелеком"))
+            assertNotNull(dialogRoot.find(operator))
+        capture(dialogRoot,"repeat-picker")
+        dialogRoot.click("МТС")
+        capture(dialogRoot,"repeat-sub")
+        dialogRoot.click("Создать платёж")
+        await { root.find("МТС")!=null && root.find("Билайн")!=null }
+        capture(root,"repeat-providers")
+        assertNull(root.find("Развернуть регулярные операции"))
+        root.click("МТС")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Сохранить шаблон")!=null }
+        dialogRoot.click("Дополнительно")
+        assertNotNull(dialogRoot.find("МТС"))
+        dialogRoot.click("Категория")
+        dialogRoot.click("Расход · Прочее")
+        assertNotNull(dialogRoot.find("Без подкатегории"))
+        dialogRoot.click("Закрыть")
+        root.click("МТС")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Удалить шаблон")!=null }
+        dialogRoot.click("Удалить шаблон")
+        dialogRoot.click("Удалить")
+        await { root.find("МТС")==null && root.find("Билайн")!=null }
+        ui.idleFor(Duration.ofMillis(300))
+        assertNull(dialogRootOrNull())
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun financeScheduleEmptyAndManual() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Добавить регулярную операцию")!=null }
+        capture(root,"repeat-empty")
+        root.click("Добавить регулярную операцию")
+        await { dialogRootOrNull()!=null }
+        assertNull(dialogRoot.find("Из истории"))
+        val fields=dialogRoot.all().filterIsInstance<EditText>().toList()
+        fields[0].setText("550")
+        fields[1].setText("Интернет")
+        dialogRoot.click("Каждый месяц")
+        dialogRoot.click("Каждую неделю")
+        dialogRoot.click("Создать платёж")
+        await { root.find("Интернет")!=null }
+        root.click("Интернет")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Сохранить шаблон")!=null }
+        assertNotNull(dialogRoot.find("Каждую неделю"))
+        dialogRoot.click("Закрыть")
+        root.click("Настройки")
+        await { root.find("Безопасность")!=null }
+        assertNull(root.find("Регулярные операции"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun manageScheduleFromNotice() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            db.saveSchedule(Schedule("Интернет",db.categories().first(),450.toBigDecimal(),
+                java.time.LocalDate.now().plusDays(3),subscription=true))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root=controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("1 новое уведомление")!=null }
+        root.click("1 новое уведомление")
+        ui.idleFor(Duration.ofMillis(320))
+        capture(root,"schedule-notice")
+        root.click("Интернет")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Сохранить шаблон")!=null }
+        capture(dialogRoot,"schedule-edit")
+        dialogRoot.click("Сохранить шаблон")
+        await { dialogRootOrNull()==null && root.find("Интернет")!=null }
+        ui.idleFor(Duration.ofMillis(300))
+        assertNull(dialogRootOrNull())
+        controller.pause().stop().destroy()
+    }
+
     @Test fun emptyInboxAndAccountDeposit() {
         val ctx=RuntimeEnvironment.getApplication()
         Ledger(ctx).use { db ->
@@ -181,6 +957,8 @@ class ScreensTest {
         root.click("Цели")
         await { root.find("Пополнить")!=null }
         capture(root,"pile")
+        assertEquals(root.find("Пополнить")!!.top,root.find("Снять")!!.top)
+        assertTrue(kotlin.math.abs(root.find("Пополнить")!!.width-root.find("Снять")!!.width)<=1)
         root.click("Пополнить")
         dialogRoot.click("Со счёта")
         dialogRoot.all().filterIsInstance<EditText>().first().setText("20")
@@ -190,6 +968,13 @@ class ScreensTest {
         root.openHistoryCard()
         await { root.find("На цель «Дом»")!=null }
         capture(root,"transfer-entry")
+        root.click("Цели")
+        await { root.find("Снять")!=null }
+        root.click("Снять")
+        dialogRoot.all().filterIsInstance<EditText>().first().setText("10")
+        capture(dialogRoot,"withdraw")
+        dialogRoot.click("Забрать")
+        await { root.find("290%")!=null }
         controller.pause().stop().destroy()
     }
 
@@ -298,7 +1083,7 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("30 000 ₽"))
         dialogRoot.click("Закрыть")
         root.click("Настройки")
-        await { root.find("Ровно · Версия 2.0.5")!=null }
+        await { root.find("Ровно · Версия 2.1.8")!=null }
         controller.pause().stop().destroy()
     }
 
@@ -878,11 +1663,11 @@ class ScreensTest {
         fail("UI timeout")
     }
 
-    private fun capture(view: View, name: String) {
+    private fun capture(view: View, name: String, widthDp:Int=393, heightDp:Int=812) {
         ui.idle()
-        val w = 393.dp
-        val h = 812.dp
-        val mode = if (dialogRootOrNull() != null) View.MeasureSpec.AT_MOST else View.MeasureSpec.EXACTLY
+        val w = widthDp.dp
+        val h = heightDp.dp
+        val mode = if (dialogRootOrNull() != null && dialog.window!!.attributes.height!=fill) View.MeasureSpec.AT_MOST else View.MeasureSpec.EXACTLY
         view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(h, mode))
         val height = view.measuredHeight
@@ -1042,7 +1827,7 @@ class ScreensTest {
                 products = listOf(apples)))
             db.saveEntry(Entry(0, groceries, 292.toBigDecimal(), now.minusMinutes(22)))
             db.saveEntry(Entry(0, cats[2], 5000.toBigDecimal(), now.minusMinutes(40), card = "Тинькофф"))
-            db.saveEntry(Entry(0, cats[9], 5000.toBigDecimal(), now.minusMinutes(45), "Проект"))
+            db.saveEntry(Entry(0, cats.single { it.name=="Подработка" }, 5000.toBigDecimal(), now.minusMinutes(45), "Проект"))
             db.saveEntry(Entry(0, cats[3], 40.toBigDecimal(), now.minusDays(1), "Проезд"))
         }
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
@@ -1117,7 +1902,7 @@ class ScreensTest {
             }
             db.saveCategory(cats[2], java.time.YearMonth.now(), 3000.toBigDecimal())
             db.saveEntry(Entry(0,cats[2],"2310.56".toBigDecimal(),now,card="Сбербанк"))
-            db.saveEntry(Entry(0,cats[8],"163005.27".toBigDecimal(),now,card="Тинькофф"))
+            db.saveEntry(Entry(0,cats.single { it.name=="Зарплата" },"163005.27".toBigDecimal(),now,card="Тинькофф"))
         }
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val host = controller.get()
@@ -1160,7 +1945,7 @@ class ScreensTest {
         val cafe = root.find("Кафе")!!.parent as View
         assertTrue(cafe.performLongClick())
         ui.idle()
-        dialogRoot.click("Редактировать")
+        root.click("Редактировать")
         assertNotNull(dialogRoot.find("Годовой лимит"))
         dialogRoot.all().filterIsInstance<EditText>().first { it.hint == "Сумма, ₽" }.setText("12000")
         capture(dialogRoot, "year-limit")
@@ -1562,7 +2347,7 @@ class ScreensTest {
         await { root.find("Бонус") != null }
         assertNotNull(root.find("123.0004 ₽"))
         assertTrue((root.find("Бонус")!!.parent as View).performLongClick())
-        dialogRoot.click("Редактировать")
+        root.click("Редактировать")
         assertNotNull(dialogRoot.find("🎁"))
         assertNull(dialogRoot.find("🚌"))
         capture(dialogRoot, "category")
@@ -1576,7 +2361,7 @@ class ScreensTest {
         await { root.find("0.10009 ₽") != null }
         val cell = root.find("Бонус")!!.parent as View
         assertTrue(cell.performLongClick())
-        dialogRoot.click("Удалить")
+        root.click("Удалить")
         dialogRoot.click("Да, продолжить")
         val word = dialogRoot.all().filterIsInstance<EditText>().single()
         word.setText("нет")
@@ -1599,7 +2384,7 @@ class ScreensTest {
         root.click("Финансы")
         await { root.find("Покупки") != null }
         assertTrue((root.find("Покупки")!!.parent as View).performLongClick())
-        dialogRoot.click("Удалить")
+        root.click("Удалить")
         dialogRoot.click("Да, продолжить")
         dialogRoot.click("Удалить категорию и записи")
         await { root.find("Покупки") == null }

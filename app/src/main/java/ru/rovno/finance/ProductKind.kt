@@ -5,6 +5,8 @@ import android.content.Context
 internal enum class ProductType { OTHER, DRINK, FOOD }
 
 internal enum class ProductKind(val icon: String, val type: ProductType, pattern: String) {
+    ASSORTED("🍽", ProductType.FOOD, "(?!)"),
+    TOOTHPASTE("🪥", ProductType.OTHER, "зубн[а-я]* (?:паст|щетк)|паста (?:зубн|для зуб)"),
     ADULT("🔞", ProductType.OTHER, "презерватив|кондом|(?:секс|интим)[ ‐‑–-]*игруш|интимн[а-я]* игруш|игрушк[а-я]* для взрослых|вибратор|фаллоимитатор|дилдо|мастурбатор|анальн[а-я]* (?:пробк|шарик)|эрекционн[а-я]* кольц|condoms?(?![a-z])|sex[ -]*toy"),
     HEALTH("💊", ProductType.OTHER, "таблет|капсул|витамин|лекарств|мг\\b|тест на |бинт|пластыр"),
     CHAMPAGNE("🍾", ProductType.DRINK, "шампан|игрист|просекко|prosecco|champagne"),
@@ -95,9 +97,13 @@ internal enum class ProductKind(val icon: String, val type: ProductType, pattern
 
     private val words = Regex("(?<![а-яa-z])(?:$pattern)")
     companion object {
+        private val separator = Regex("""(?<=[\p{L}\d%)])\s*(?:[,;+/]|\sи\s)\s*(?=\p{L})""")
         private val pastry = Regex("(?<![а-яa-z])пироже?н+")
         fun identify(title: String): ProductKind {
             val text = title.subKey()
+            val parts = text.split(separator)
+            if (parts.size>1 && (parts.size>2 || text.any { it in ",;+/" } ||
+                    parts.all { part -> entries.any { it.words.containsMatchIn(part) } })) return ASSORTED
             if (pastry.containsMatchIn(text)) return CAKE
             return entries.firstOrNull { it.words.containsMatchIn(text) } ?: OTHER
         }

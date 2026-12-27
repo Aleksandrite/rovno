@@ -14,7 +14,7 @@ import javax.crypto.*
 import javax.crypto.spec.*
 
 private val tables = listOf("category","card","preferences","movement","product","subtotal",
-    "category_plan","annual_plan","debt_event","preset","expense_location","expense_trip","item","item_alias","goal","deposit")
+    "category_plan","annual_plan","debt_event","preset","expense_location","expense_trip","item","item_alias","goal","deposit","schedule","tile_order")
 private const val LIMIT = 32 * 1024 * 1024
 internal const val DAY_MS = 86400000L
 internal val Context.copies get() = getSharedPreferences("backups",Context.MODE_PRIVATE)
@@ -42,7 +42,7 @@ private fun SQLiteDatabase.verifyTotals(): Pair<Int, BigDecimal> {
             val amount = it.getString(2).toBigDecimal()
             require(amount.signum()>0)
             sums[key] = (sums[key] ?: BigDecimal.ZERO) + amount
-            balance += if(it.getString(3)=="INCOME") amount else -amount
+            balance += if(Kind.valueOf(it.getString(3)).incoming) amount else -amount
             count++
         }
     }
@@ -69,6 +69,8 @@ internal fun Ledger.makeCopy(key: ByteArray, flags: Int): ByteArray {
         out.writeUTF(totals.second.toPlainString())
         out.writeInt(flags)
         for (table in tables) {
+            if(version<16 && table=="tile_order") continue
+            if(version<14 && table=="schedule") continue
             val order = if(table=="debt_event") " ORDER BY parent_id IS NOT NULL" else ""
             rawQuery("SELECT * FROM $table$order",null).use { c ->
                 val columns = c.columnNames.sorted()
@@ -104,12 +106,15 @@ internal fun readCopy(bytes: ByteArray, key: ByteArray, destination: Ledger? = n
     val schema = data.readInt()
     val info = CopyInfo(data.readLong(),data.readInt(),data.readUTF().toBigDecimal(),data.readInt())
     destination?.writableDatabase?.atomic {
-        require(version==13 && schema in 9..13)
+        require(version==16 && schema in 9..16)
         delete("debt_event","parent_id IS NOT NULL",null)
         for(table in tables.asReversed()) delete(table,null,null)
         for(table in tables) {
+            if(schema<16 && table=="tile_order") continue
+            if(schema<14 && table=="schedule") continue
             if(schema==9 && table in listOf("goal","deposit")) continue
             val columns = rawQuery("SELECT * FROM $table LIMIT 0",null).use { it.columnNames.sorted() }
+                .filterNot { schema<15 && table=="schedule" && it=="sub" }
                 .filterNot { schema==10 && table=="goal" && it=="design" }
                 .filterNot { schema<12 && table=="goal" && it=="slot" }
                 .filterNot { schema<13 && table=="goal" && it=="comment" }
@@ -131,6 +136,10 @@ internal fun readCopy(bytes: ByteArray, key: ByteArray, destination: Ledger? = n
         require(data.available()==0)
         val totals = verifyTotals()
         require(totals.first==info.rows && totals.second.compareTo(info.balance)==0)
+        if(schema<14) destination.migrateTransfers(this)
+        if(schema<15) destination.addMobileOperators(this)
+        destination.checkSavings()
+        destination.schedules()
         destination.preferences()
         destination.debts()
         destination.goals()

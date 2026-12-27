@@ -91,9 +91,35 @@ internal fun Category.isStore() = kind == Kind.EXPENSE && (shopping || name.key(
 internal fun Category.storeLogo(sub: String, enabled: Boolean): Int? =
     if (enabled && sub.isNotBlank() && (isStore() || isDining())) storeNames[sub.key()] else null
 
+private val operators = listOf("МТС", "Билайн", "МегаФон", "T2", "Yota", "Т-Мобайл",
+    "СберМобайл", "Ростелеком", "Газпромбанк Мобайл", "ВТБ Мобайл", "Мотив", "Волна", "Миранда")
+
+internal fun Category.isMobile() = kind == Kind.EXPENSE &&
+    name.key() in setOf("связь", "мобильнаясвязь", "сотоваясвязь")
+
+private fun String.operatorKey() = when (val key = key()) {
+    "mts" -> "мтс"
+    "beeline" -> "билайн"
+    "megafon", "megaphone" -> "мегафон"
+    "т2", "tele2", "теле2" -> "t2"
+    "йота", "иота" -> "yota"
+    "тинькоффмобайл", "tмобайл", "tmobile" -> "тмобайл"
+    "sbermobile" -> "сбермобайл"
+    "rostelecom" -> "ростелеком"
+    "гпбмобайл" -> "газпромбанкмобайл"
+    "vtbmobile" -> "втбмобайл"
+    "волнамобайл" -> "волна"
+    "мирандамедиа" -> "миранда"
+    else -> key
+}
+
 internal fun Category.subOptions(current: String): List<String> {
     val options = (subcategories + current).filter(String::isNotBlank).distinctBy { it.subKey() }
     if (customSubs) return options
+    if (isMobile()) {
+        val known = options.map { it.operatorKey() }.toSet()
+        return options + operators.filterNot { it.operatorKey() in known }
+    }
     if (isTravel()) return (transports + options).distinctBy { it.subKey() }
     if (!isStore() && !isDining()) return options
     val known = options.mapNotNull { storeNames[it.key()] }.toSet()

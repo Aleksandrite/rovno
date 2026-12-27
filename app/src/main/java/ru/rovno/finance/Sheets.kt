@@ -11,31 +11,55 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.*
 
-class Sheet(private val host: MainActivity, title: String) {
+class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false) {
     private val dialog = Dialog(host, android.R.style.Theme_Material_Dialog_NoActionBar)
     val heading = host.label(title, 21, ink, true)
     val body = host.column().apply {
         setPadding(20.dp, 10.dp, 20.dp, 24.dp)
         isFocusableInTouchMode = true
     }
+    internal var privacyChanged:(()->Unit)?=null
+    private val chrome=host.column()
+    private var followBottom=false
+    internal fun scrollToLatest() { followBottom=true; body.requestLayout() }
+    internal val leading=FrameLayout(host)
     private var busy = false
     private var dismissed: (() -> Unit)? = null
     private var hidden = false
     init {
-        val chrome = host.column().apply {
+        if(fullPage) chrome.setBackgroundColor(surface) else chrome.apply {
             background = shape(surface, 24).apply {
                 cornerRadii = floatArrayOf(24.dp.toFloat(),24.dp.toFloat(),24.dp.toFloat(),24.dp.toFloat(),0f,0f,0f,0f)
             }
         }
-        chrome.put(View(host).apply { background = shape(0x557c8baa, 4) },
+        if(!fullPage) chrome.put(View(host).apply { background = shape(0x557c8baa, 4) },
             38.dp, 4.dp, top = 10, align = Gravity.CENTER_HORIZONTAL)
         val head = chrome.put(host.row().apply { pad(18, 8) })
-        head.put(heading, 0, wrap, 1f)
+        if(subtitle==null) head.put(heading, 0, wrap, 1f)
+        else {
+            if(fullPage) head.put(leading,40.dp,40.dp) else head.put(host.icon(R.drawable.ic_forecast_chat,blue,23,40,tint(blue,30)),40.dp,40.dp)
+            val titles=head.put(host.column(),0,wrap,1f,left=8)
+            heading.gravity=Gravity.CENTER
+            titles.put(heading)
+            titles.put(host.label(subtitle,14,muted,false,Gravity.CENTER),top=3)
+        }
         head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { close() }, muted), 40.dp, 40.dp, left = 8)
-        chrome.put(ScrollView(host).apply {
+        if(fullPage) chrome.divider()
+        val scroll=object:ScrollView(host) {
+            override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
+                super.onLayout(changed,l,t,r,b)
+                if(followBottom) {
+                    followBottom=false
+                    scrollTo(0,body.height)
+                }
+            }
+        }.apply {
             isVerticalScrollBarEnabled = false
             addView(body, fill, wrap)
-        })
+        }
+        if(fullPage) {
+            chrome.put(scroll,fill,0,1f)
+        } else chrome.put(scroll)
         dialog.setOnDismissListener {
             host.access.sheets.remove(this)
             dismissed?.invoke()
@@ -46,6 +70,10 @@ class Sheet(private val host: MainActivity, title: String) {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
             setDimAmount(0.60f)
+            if(fullPage) {
+                setWindowAnimations(0)
+                setLayout(fill,fill)
+            }
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }
@@ -66,8 +94,17 @@ class Sheet(private val host: MainActivity, title: String) {
     internal fun reveal() {
         hidden = false
         if (host.access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val opening=fullPage && !dialog.isShowing
         dialog.show()
-        dialog.window!!.setLayout(fill, wrap)
+        dialog.window!!.setLayout(fill, if(fullPage) fill else wrap)
+        if(opening && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            val relative=android.view.animation.Animation.RELATIVE_TO_SELF
+            chrome.startAnimation(android.view.animation.TranslateAnimation(
+                relative,0f,relative,0f,relative,1f,relative,0f).apply {
+                duration=310L
+                interpolator=android.view.animation.PathInterpolator(.22f,.72f,.16f,1f)
+            })
+        }
         body.requestFocus()
     }
 

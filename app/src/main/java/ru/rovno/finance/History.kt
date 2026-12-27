@@ -71,8 +71,13 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
             openHistory(HistoryFilter(query = search.text.toString()))
         }.apply { textSize = 14f; contentDescription = "Снять фильтр" }, top = 10)
     } else {
-        top.put(segment(listOf("Все", "Расходы", "Доходы"), historyFilter.kind?.let { it.ordinal + 1 } ?: 0) {
+        top.put(segment(listOf("Все", "Расходы", "Доходы", "Переводы"), historyFilter.kind?.let { it.ordinal + 1 } ?: 0) {
             reload(historyFilter.copy(kind = Kind.entries.getOrNull(it - 1)))
+        }.apply {
+            for(i in 0 until childCount) (getChildAt(i) as TextView).apply {
+                maxLines=1
+                setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
         }, top = 10)
     }
     showResults(results, first, historyFilter, firstRow, rowTop, ::hideKeyboard)
@@ -190,6 +195,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
             metric("Доходы", host.amountText(totals.income), green)
             metric("Расходы", host.amountText(totals.expense), coral)
             details.body.divider(4)
+            if(totals.transfers.signum()!=0) metric("Переводы",host.amountText(totals.transfers,true),blue)
             metric("Итог дня", host.amountText(totals.balance, true), blue)
             details.show()
         }
@@ -197,7 +203,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
     private val swipe = root.put(SwipeRow(host).apply {
         actions(activate,
             open = { withProducts { host.entryDetails(it) } },
-            edit = { withProducts { host.entryEditor(it.category, it) } },
+            edit = { withProducts { if(it.category.kind.isTransfer) host.entryDetails(it) else host.entryEditor(it.category, it) } },
             delete = { host.confirmDeletion(entry) }
         )
     })
@@ -227,6 +233,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         if (this::entry.isInitialized && this.entry.id != entry.id) swipe.close(animate = false)
         this.entry = entry
         val category = entry.category
+        swipe.readOnly=category.kind.isTransfer
         boundTotals = totals
         header.visibility = if (totals != null) View.VISIBLE else View.GONE
         if (totals != null) {
@@ -245,8 +252,8 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
             .filter { it.isNotEmpty() }.joinToString(" · ")
         note.visibility = if (!fullRoute && entry.comment.isNotBlank()) View.VISIBLE else View.GONE
         note.text = entry.comment
-        amount.text = host.amountText(if (category.kind == Kind.INCOME) entry.amount else -entry.amount, true)
-        amount.setTextColor(category.kind.color)
+        amount.text = host.amountText(if (category.kind.incoming) entry.amount else -entry.amount, true)
+        amount.setTextColor(if(category.kind.isTransfer) blue else category.kind.color)
     }
 }
 
@@ -299,12 +306,19 @@ internal fun MainActivity.entryDetails(entry: Entry) {
             query({ debts(entry.debtId).single() }) { debtDetails(it) }
         }, top = 14)
     }
+    if(cat.kind.isTransfer) {
+        sheet.text("Перевод меняет доступный баланс и не входит в доходы и расходы. Отменить его можно в истории действующей цели.")
+        sheet.action("К целям") { sheet.close(); go(Page.GOALS) }
+        sheet.show()
+        return
+    }
     sheet.action("Редактировать") { sheet.close(); entryEditor(cat, entry) }
     body.put(button("Удалить запись", danger = true) { confirmDeletion(entry, sheet) }, top = 10)
     sheet.show()
 }
 
 internal fun MainActivity.confirmDeletion(entry: Entry, details: Sheet? = null) {
+    if(entry.category.kind.isTransfer) return entryDetails(entry)
     val sheet = Sheet(this, "Удалить запись?")
     sheet.text("${entry.category.name} · ${entry.amount.rubles()}")
     val line = sheet.body.put(row(), top = 18)

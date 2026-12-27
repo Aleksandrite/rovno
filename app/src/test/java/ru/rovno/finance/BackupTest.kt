@@ -41,7 +41,9 @@ class BackupTest {
             assertEquals(70.toBigDecimal(),db.goals().single().saved)
             db.deposit(g,"300","")
             db.removeGoal(g)
-            assertEquals(300.toBigDecimal(),db.history().single().amount)
+            assertEquals(2,db.history().size)
+            assertEquals(Kind.RETURN,db.history().first().category.kind)
+            assertEquals(0,db.report(Period()).closing.balance.signum())
         }
     }
 

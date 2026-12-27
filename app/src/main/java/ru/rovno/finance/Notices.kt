@@ -1,5 +1,8 @@
 package ru.rovno.finance
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.view.*
 import android.widget.*
 import java.time.LocalDate
@@ -8,8 +11,8 @@ internal val noticeTint get() = if(bankTheme) surface else 0xff212a39.toInt()
 internal val noticeBackground get() = if(bankTheme) 0xff121212.toInt() else 0xff101929.toInt()
 internal const val NOTICE_HEIGHT_DP = 48
 
-internal data class Notice(val id:String,val title:String,val detail:String,val debt:Debt?=null)
-internal fun MainActivity.notices(all: List<Debt>): List<Notice> = buildList {
+internal data class Notice(val id:String,val title:String,val detail:String,val debt:Debt?=null,val rule:Schedule?=null)
+internal fun MainActivity.notices(all: List<Debt>, rules:List<Schedule>): List<Notice> = buildList {
     val today = LocalDate.now()
     val now = System.currentTimeMillis()
     if(!copies.contains("since")) copies.edit().putLong("since",now).apply()
@@ -17,6 +20,11 @@ internal fun MainActivity.notices(all: List<Debt>): List<Notice> = buildList {
     if(copies.getBoolean("error",false) || (!autoCopies() && now-last>=DAY_MS))
         add(Notice("backup-$last-$today","Сохраните данные",
             if(autoCopies()) "Проверьте папку резервных копий" else "За последние сутки копий не было"))
+    for(rule in rules) {
+        if(rule.category.archived || rule.due>today.plusDays(rule.lead.toLong())) continue
+        add(Notice("schedule-${rule.id}-${rule.due}-$today",rule.fullTitle,
+            rule.reminder(today)+" · "+amountText(rule.amount).replace(' ','\u00a0'),rule=rule))
+    }
     for(d in all) {
         val due = d.due ?: continue
         if(d.closed || due>today.plusDays(1)) continue
@@ -32,9 +40,13 @@ internal fun MainActivity.notices(all: List<Debt>): List<Notice> = buildList {
 private fun MainActivity.unread(items:List<Notice>) = items.count {
     it.id !in copies.getStringSet("seen",emptySet()).orEmpty()
 }
-internal fun MainActivity.financePage(report:Report, debts:List<Debt>): View {
-    val items = notices(debts)
-    val n = unread(items)
+internal fun MainActivity.financePage(report:Report, debts:List<Debt>, rules:List<Schedule>,forecast:Forecast?): View {
+    val drawer=NoticeDrawer(this,notices(debts,rules))
+    noticeDrawer=drawer
+    return column().apply { put(drawer.strip,h=NOTICE_HEIGHT_DP.dp); put(home(report,rules,forecast)) }
+}
+
+private fun MainActivity.noticeStrip(n:Int) = row().apply {
     val caption = when {
         n==0 -> "Уведомления"
         n%100 in 11..14 -> "$n новых уведомлений"
@@ -42,99 +54,149 @@ internal fun MainActivity.financePage(report:Report, debts:List<Debt>): View {
         n%10 in 2..4 -> "$n новых уведомления"
         else -> "$n новых уведомлений"
     }
-    var drawer: FrameLayout? = null
-    val height = { content.height.coerceAtLeast(1).toFloat() }
-    fun reveal():FrameLayout = drawer ?: noticePage(items).apply {
-        translationY = -height()
-        content.addView(this,fill,fill)
-        drawer=this
-    }
-    fun settle(open:Boolean) {
-        val layer=drawer ?: return
-        layer.animate().cancel()
-        if(open) {
-            noticesOpen=true
-            syncStatusBar()
-            copies.edit().putStringSet("seen",items.map { it.id }.toSet()).apply()
-        }
-        layer.animate().translationY(if(open) 0f else -height())
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.35f))
-            .setDuration(if(open) 230L else 150L).withEndAction {
-                if(!open) {
-                    content.removeView(layer)
-                    if(drawer===layer) drawer=null
-                } else if(layer.parent===content && content.childCount==2) {
-                    content.removeViewAt(0)
-                }
-            }.start()
-    }
-    val strip = row().apply {
-        background = android.graphics.drawable.InsetDrawable(shape(noticeTint,26,stroke).apply {
-            cornerRadii = floatArrayOf(0f,0f,0f,0f,26.dp.toFloat(),26.dp.toFloat(),26.dp.toFloat(),26.dp.toFloat())
-        },0,-1.dp,0,0)
-        gravity = Gravity.CENTER
-        put(icon(R.drawable.ic_bell,if(n>0 || !bankTheme) ink else muted,21),21.dp,21.dp)
-        put(label(caption,15,if(n>0 || !bankTheme) ink else muted,true),wrap,left=10)
-        if(n>0) put(View(context).apply { background=shape(0xffff4141.toInt(),5) },7.dp,7.dp,left=10)
-        tap { reveal(); settle(true) }
-        var start=0f
-        var dragging=false
-        val slop=ViewConfiguration.get(context).scaledTouchSlop
-        setOnTouchListener { v,event ->
-            val dy=event.rawY-start
-            when(event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    start=event.rawY
-                    dragging=false
-                    v.parent.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if(dy>slop) dragging=true
-                    if(dragging) {
-                        val layer=reveal()
-                        layer.animate().cancel()
-                        layer.translationY=(dy + v.height - height()).coerceIn(-height(),0f)
-                    }
-                }
-                MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_UP -> {
-                    v.parent.requestDisallowInterceptTouchEvent(false)
-                    if(event.actionMasked==MotionEvent.ACTION_UP &&
-                        (dy>=32.dp || (!dragging && kotlin.math.abs(dy)<=slop))) v.performClick()
-                    else settle(false)
-                }
-            }
-            true
-        }
-    }
-    return column().apply { put(strip,h=NOTICE_HEIGHT_DP.dp); put(home(report)) }
+    background = android.graphics.drawable.InsetDrawable(shape(noticeTint,26,stroke).apply {
+        cornerRadii = floatArrayOf(0f,0f,0f,0f,26.dp.toFloat(),26.dp.toFloat(),26.dp.toFloat(),26.dp.toFloat())
+    },0,-1.dp,0,0)
+    gravity = Gravity.CENTER
+    val color=if(n>0 || !bankTheme) ink else muted
+    put(icon(R.drawable.ic_bell,color,21),21.dp,21.dp)
+    put(label(caption,15,color,true),wrap,left=10)
+    if(n>0) put(View(context).apply { background=shape(0xffff4141.toInt(),5) },7.dp,7.dp,left=10)
 }
-internal fun MainActivity.noticePage(items:List<Notice>) = FrameLayout(this).apply {
-    val bg=noticeBackground
-    setBackgroundColor(bg)
-    val scroll=ScrollView(context)
-    addView(scroll,fill,fill)
-    scroll.addView(noticeCards(items),fill,wrap)
-    if(items.isEmpty()) {
-        addView(label("Здесь пока ничего нет",18,muted,false,Gravity.CENTER),
-            FrameLayout.LayoutParams(fill,wrap,Gravity.CENTER))
-    }
-    val footer=FrameLayout(context).apply {
-        background=android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(bg and 0xffffff,bg,bg))
-        val close=row().apply {
-            gravity=Gravity.CENTER
-            background=shape(if(bankTheme) 0xff303033.toInt() else field,26,stroke)
-            pad(20,12)
-            put(icon(R.drawable.ic_close,ink,21),21.dp,21.dp)
-            put(label("Закрыть",16,ink,true),wrap,left=9)
-            tap { go(Page.HOME) }
-        }
-        addView(close,FrameLayout.LayoutParams(wrap,48.dp,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin=14.dp
+
+// Only the lower edge travels. The page under it and the notification text stay in place.
+internal class NoticeDrawer(private val host:MainActivity,private val items:List<Notice>) {
+    private val height get()=host.content.height.coerceAtLeast(NOTICE_HEIGHT_DP.dp+1)
+    private val travel get()=(height-NOTICE_HEIGHT_DP.dp).toFloat()
+    private var fraction=0f
+    private var origin=0f
+    private var pulled:Float?=null
+    private var motion:ValueAnimator?=null
+    private var layer:FrameLayout?=null
+    private lateinit var body:FrameLayout
+    private lateinit var lip:View
+    private lateinit var footer:View
+    val showing get()=layer!=null
+    val strip=host.noticeStrip(host.unread(items)).apply { bind(false) }
+
+    private fun View.bind(close:Boolean) {
+        isFocusable=true
+        setOnClickListener { settle(!close) }
+        pullHandle({
+            stop()
+            origin=fraction
+        },{ dy ->
+            if(dy>0 || showing) {
+                val distance=origin*travel+dy
+                pulled=distance
+                display(distance/travel)
+            }
+        },{ dy,v,cancel ->
+            val open=when {
+                cancel -> host.noticesOpen
+                v>550.dp -> true
+                v< -550.dp -> false
+                dy>=32.dp -> true
+                dy<= -32.dp -> false
+                else -> origin>=.5f
+            }
+            settle(open)
         })
     }
-    addView(footer,FrameLayout.LayoutParams(fill,96.dp,Gravity.BOTTOM))
+
+    private fun attach() {
+        val frame=FrameLayout(host)
+        layer=frame
+        body=FrameLayout(host).apply {
+            setBackgroundColor(noticeBackground)
+            addView(ScrollView(host).apply { addView(host.noticeCards(items),fill,wrap) },fill,fill)
+            if(items.isEmpty()) addView(host.label("Здесь пока ничего нет",18,muted,false,Gravity.CENTER),
+                FrameLayout.LayoutParams(fill,wrap,Gravity.CENTER))
+        }
+        frame.addView(body,fill,fill)
+        footer=FrameLayout(host).apply {
+            background=android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(noticeBackground and 0xffffff,noticeBackground,noticeBackground))
+            val close=host.row().apply {
+                gravity=Gravity.CENTER
+                background=shape(if(bankTheme) 0xff303033.toInt() else field,26,stroke)
+                pad(20,12)
+                put(host.icon(R.drawable.ic_close,ink,21),21.dp,21.dp)
+                put(host.label("Закрыть",16,ink,true),wrap,left=9)
+                bind(true)
+            }
+            addView(close,FrameLayout.LayoutParams(wrap,48.dp,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin=14.dp
+            })
+        }
+        frame.addView(footer,FrameLayout.LayoutParams(fill,96.dp,Gravity.BOTTOM))
+        lip=host.noticeStrip(host.unread(items)).apply { bind(false) }
+        frame.addView(lip,FrameLayout.LayoutParams(fill,NOTICE_HEIGHT_DP.dp,Gravity.BOTTOM))
+        host.content.getChildAt(0).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        host.content.addView(frame,fill,fill)
+        strip.alpha=0f
+        frame.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->
+            if(layer===frame) display(pulled?.div(travel) ?: fraction)
+        }
+    }
+
+    private fun display(value:Float) {
+        if(layer==null) attach()
+        fraction=value.coerceIn(0f,1f)
+        val offset=(1f-fraction)*travel
+        layer!!.translationY= -offset
+        body.translationY=offset
+        val fade=(offset/88.dp).coerceIn(0f,1f)
+        lip.alpha=fade
+        lip.visibility=if(fade==0f) View.INVISIBLE else View.VISIBLE
+        footer.alpha=1f-fade
+        footer.visibility=if(fade==1f) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun stop() {
+        motion?.removeAllListeners()
+        motion?.cancel()
+        motion=null
+    }
+
+    fun restore() { display(1f) }
+    fun close() { settle(false) }
+
+    private fun settle(open:Boolean) {
+        stop()
+        if(host.noticeDrawer!==this@NoticeDrawer || (layer==null && !open)) return
+        pulled=null
+        host.noticesOpen=open
+        host.syncStatusBar()
+        val target=if(open) 1f else 0f
+        display(fraction)
+        motion=pullAnimation(fraction,target,::display).apply {
+            addListener(object:AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation:Animator) {
+                    motion=null
+                    if(host.noticeDrawer!==this@NoticeDrawer || host.page!=Page.HOME) return
+                    if(open) {
+                        host.copies.edit().putStringSet("seen",items.map { it.id }.toSet()).apply()
+                        // The finance screen stays mounted during closing, including its scroll position.
+                        val clean=host.noticeStrip(0)
+                        strip.removeAllViews()
+                        while(clean.childCount>0) {
+                            val child=clean.getChildAt(0)
+                            clean.removeViewAt(0)
+                            strip.addView(child)
+                        }
+                    } else {
+                        strip.alpha=1f
+                        host.content.removeView(layer)
+                        layer=null
+                        host.content.getChildAt(0).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    }
+                }
+            })
+        }
+        motion?.start()
+    }
 }
 
 private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
@@ -150,7 +212,9 @@ private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
                 pad(16,18)
                 tap {
                     val d=item.debt
-                    if(d==null) {
+                    if(item.rule!=null) {
+                        scheduleEditor(item.rule)
+                    } else if(d==null) {
                         focusBackup=true
                         go(Page.SETTINGS)
                     } else {
@@ -163,11 +227,11 @@ private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
             },top=12)
             val text=card.put(column(),0,wrap,1f)
             text.put(label(item.title,17,ink,true))
-            text.put(if(item.debt==null) label(item.detail,14,muted) else figure(item.detail,14,muted).apply {
+            text.put(if(item.debt==null && item.rule==null) label(item.detail,14,muted) else figure(item.detail,14,muted).apply {
                 breakStrategy=android.text.Layout.BREAK_STRATEGY_SIMPLE
                 hyphenationFrequency=android.text.Layout.HYPHENATION_FREQUENCY_NONE
             },top=4)
-            card.put(icon(if(item.debt==null) R.drawable.ic_shield else R.drawable.ic_debts,blue,23,44,field),44.dp,44.dp,left=12)
+            card.put(icon(if(item.rule!=null) R.drawable.ic_history else if(item.debt==null) R.drawable.ic_shield else R.drawable.ic_debts,blue,23,44,field),44.dp,44.dp,left=12)
         }
     }
 }

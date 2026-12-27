@@ -1,0 +1,4 @@
+<resources>
+    <item type="id" name="tile_before"/>
+    <item type="id" name="tile_after"/>
+</resources>

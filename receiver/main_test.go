@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,5 +69,36 @@ func TestIntake(t *testing.T) {
 	s.ServeHTTP(w, req)
 	if w.Code != 429 {
 		t.Fatal("missing rate limit")
+	}
+}
+
+type slowBody struct{ started, release chan struct{} }
+
+func (b slowBody) Read([]byte) (int, error) {
+	close(b.started)
+	<-b.release
+	return 0, io.EOF
+}
+func TestSlowBodyDoesNotBlockAnotherUpload(t *testing.T) {
+	s := &receiver{dir: t.TempDir()}
+	send := func(body io.Reader, n int64) int {
+		r := httptest.NewRequest("POST", "/v1/receipts", body)
+		r.ContentLength = n
+		r.Header.Set("Content-Type", "image/jpeg")
+		r.Header.Set("X-Rovno-Consent", "training-auto-v1")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Code
+	}
+	b := slowBody{make(chan struct{}), make(chan struct{})}
+	done := make(chan int, 1)
+	go func() { done <- send(b, 10) }()
+	<-b.started
+	var data bytes.Buffer
+	jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 20, 20)), nil)
+	status := send(&data, int64(data.Len()))
+	close(b.release)
+	if <-done != 400 || status != 201 {
+		t.Fatalf("parallel upload: %d", status)
 	}
 }

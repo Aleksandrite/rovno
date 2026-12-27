@@ -202,7 +202,7 @@ class ImportPreview(val additions: List<Entry>, val skipped: Int, val newCategor
 }
 
 fun Ledger.previewImport(rows: List<Entry>): ImportPreview {
-    val known = categories().filterNot { it.archived }.map { it.csvKey }.toSet()
+    val known = allCategories().filterNot { it.archived }.map { it.csvKey }.toSet()
     val additions = mutableListOf<Entry>()
     // Compare multiplicities. Two identical cash purchases in the file are two records.
     for ((time, group) in rows.groupBy { it.time }) {
@@ -219,7 +219,7 @@ fun Ledger.previewImport(rows: List<Entry>): ImportPreview {
 
 fun Ledger.importCsv(rows: List<Entry>): ImportPreview = writableDatabase.atomic {
     val preview = previewImport(rows)
-    val available = categories().filterNot { it.archived }.associateBy { it.csvKey }.toMutableMap()
+    val available = allCategories().filterNot { it.archived }.associateBy { it.csvKey }.toMutableMap()
     for (row in preview.additions) {
         val category = available.getOrPut(row.category.csvKey) {
             row.category.copy(id = saveCategory(row.category))

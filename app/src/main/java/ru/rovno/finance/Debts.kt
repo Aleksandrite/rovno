@@ -29,6 +29,9 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
         choice.show()
     }), 40.dp, 40.dp, left = 16)
     val today = LocalDate.now()
+    if(debts.any { it.borrowed && !it.closed && it.due?.isAfter(today)==true } && !canRemind()) {
+        put(button("Напоминать за день до возврата") { allowDebtAlerts(true) },top=12)
+    }
     val summary = put(row(),top = 20)
     fun total(borrowed: Boolean) {
         val color = if (borrowed) coral else green
@@ -231,6 +234,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
         val category = original?.category ?: source ?: Category(0,kind,"Долг","🤝",debt=true)
         val row = Entry(original?.id ?: 0,category,value,at,comment=comment.value,card=card)
         sheet.commit({ saveDebtMovement(row,name,due,if (repayment) debt!!.first.id else null) }) {
+            if(!repayment && kind==Kind.INCOME && due?.isAfter(LocalDate.now())==true) allowDebtAlerts()
             if (page == Page.DEBTS) debtFilter = 0
             if (page == Page.HOME && original==null) selectPeriod(Period(YearMonth.from(at),period.yearMode))
             else refresh(keepScroll = page == Page.HISTORY)

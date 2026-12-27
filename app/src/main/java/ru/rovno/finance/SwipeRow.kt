@@ -24,6 +24,7 @@ internal class SwipeRow(context: Context) : FrameLayout(context) {
     private val bin = context.icon(R.drawable.ic_delete, ink, 28, description = "Удалить операцию")
     private var startX = 0f
     private var startY = 0f
+    var readOnly = false
     private var dragging = false
     private var tracker: VelocityTracker? = null
     private val spring = ValueAnimator().apply {
@@ -96,6 +97,7 @@ internal class SwipeRow(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if(readOnly) return super.dispatchTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 markActive(this)

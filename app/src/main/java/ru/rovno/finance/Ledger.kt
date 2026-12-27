@@ -33,7 +33,7 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
     buildList { while (moveToNext()) add(read()) }
 }
 
-class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 13) {
+class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 16) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
@@ -79,11 +79,12 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         seed("Дом", "🏠", "Аренда|ЖКХ|Ремонт")
         seed("Здоровье", "💊", "Аптека|Врач")
         seed("Досуг", "🎬", "Кино|Спорт|Подписки")
-        seed("Прочее", "📦", "Связь|Услуги")
+        seed("Прочее", "📦", "Услуги")
         seed("Зарплата", "💼", "Аванс|Оклад|Премия", true)
         seed("Подработка", "💻", "Проект|Консультация", true)
         seed("Подарки", "🎁", "Семья|Друзья", true)
         seed("Прочее", "💰", "Проценты|Кешбэк|Возврат", true)
+        seed("Связь", "📱", "")
         createShortcuts(db)
         createReceipts(db)
         createDebts(db)
@@ -93,6 +94,8 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         db.createItems()
         createAnnualPlans(db)
         db.createGoals()
+        db.createSchedules()
+        db.createTileOrder()
     }
 
     private fun createAnnualPlans(db: SQLiteDatabase) {
@@ -115,6 +118,11 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             db.linkDeposits()
             db.execSQL("ALTER TABLE goal ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 14) {
+            db.createSchedules()
+            if(oldVersion==13) migrateTransfers(db)
+        }
+        if (oldVersion == 14) db.execSQL("ALTER TABLE schedule ADD COLUMN sub TEXT NOT NULL DEFAULT ''")
         if (oldVersion < 9) createAnnualPlans(db)
         if (oldVersion < 8) db.createItems()
         if (oldVersion < 5) {
@@ -137,6 +145,24 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
                     db.update("category",values("subs" to options.joinToString("\n")),"id=?",arrayOf(cat.id.toString()))
                 }
         }
+        if (oldVersion < 15) addMobileOperators(db)
+        if (oldVersion < 16) db.createTileOrder()
+    }
+
+    // Merge once so later removals via the subcategory editor stay removed.
+    internal fun addMobileOperators(db: SQLiteDatabase) {
+        val expenses = db.rawQuery("SELECT * FROM category WHERE kind='EXPENSE'",null).readRows { category() }
+        val mobile = expenses.filter { it.isMobile() }
+        // Older default ledgers offered Связь only under Прочее. Leave those transactions in place.
+        if (mobile.isEmpty() && expenses.any {
+                !it.archived && !it.customSubs && it.name=="Прочее" && "Связь" in it.subcategories
+            }) {
+            db.insertOrThrow("category",null,Category(0,Kind.EXPENSE,"Связь","📱").fields())
+        }
+        for (cat in mobile.filter { it.customSubs }) {
+            val options = cat.copy(customSubs=false).subOptions("")
+            db.update("category",values("subs" to options.joinToString("\n")),"id=?",arrayOf(cat.id.toString()))
+        }
     }
 
     private fun createDebts(db: SQLiteDatabase) {
@@ -145,7 +171,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             parent_id INTEGER REFERENCES debt_event(movement_id) ON DELETE RESTRICT,
             person TEXT, due TEXT)""")
         db.execSQL("CREATE INDEX IF NOT EXISTS by_debt ON debt_event(parent_id)")
-        for (kind in Kind.entries) {
+        for (kind in Kind.budget) {
             val category = db.rawQuery("SELECT * FROM category WHERE kind=? AND archived=0",
                 arrayOf(kind.name)).readRows { category() }.firstOrNull { it.debt || it.name.isDebtName() }
             if (category != null) {
@@ -216,7 +242,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         "subs" to subcategories.joinToString("\n"), "shopping" to shopping,
         "custom_subs" to customSubs, "debt" to (debt || name.isDebtName()))
 
-    private fun Cursor.category(start: Int = 0) = Category(getLong(start), Kind.valueOf(getString(start + 1)),
+    internal fun Cursor.category(start: Int = 0) = Category(getLong(start), Kind.valueOf(getString(start + 1)),
         getString(start + 2), getString(start + 3), getString(start + 4).split('\n').filter(String::isNotBlank),
         getInt(start + 5) != 0, getInt(start + 6) != 0, getInt(start + 7) != 0, getInt(start + 8) != 0)
 
@@ -236,10 +262,12 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             for ((before, after) in renames) {
                 require(before.isNotBlank() && after.isNotBlank())
                 // SQLite NOCASE does not handle Cyrillic. Include historical case/ё variants.
-                val old = rawQuery("SELECT DISTINCT sub FROM movement WHERE category_id=?",
-                    arrayOf(id.toString())).readRows { getString(0) }
-                for (value in old.filter { it.subKey() == before.subKey() })
-                    update("movement",values("sub" to after),"category_id=? AND sub=?",arrayOf(id.toString(),value))
+                for (table in listOf("movement","schedule")) {
+                    val old = rawQuery("SELECT DISTINCT sub FROM $table WHERE category_id=?",
+                        arrayOf(id.toString())).readRows { getString(0) }
+                    for (value in old.filter { it.subKey() == before.subKey() })
+                        update(table,values("sub" to after),"category_id=? AND sub=?",arrayOf(id.toString(),value))
+                }
             }
         }
         if (plan != null) {
@@ -320,6 +348,21 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             "period" to period, "amount" to sum.exact()))
     }
 
+    internal fun migrateTransfers(db: SQLiteDatabase) = with(db) {
+        // Only linked 2.0.5 deposits are known to be transfers.
+        val rows=rawQuery("""SELECT m.id,m.occurred,m.amount FROM movement m
+            JOIN deposit d ON d.movement_id=m.id JOIN category c ON c.id=m.category_id
+            WHERE c.kind='EXPENSE'""",null).readRows { Triple(getLong(0),getString(1).take(7),getString(2).toBigDecimal()) }
+        if(rows.isNotEmpty()) {
+            val target=transferCategory(Kind.TRANSFER).id
+            for((id,month,amount) in rows) {
+                removeContribution(id)
+                update("movement",values("category_id" to target),"id=?",arrayOf(id.toString()))
+                adjust(target,month,amount)
+            }
+        }
+    }
+
     private fun SQLiteDatabase.removeContribution(id: Long) {
         rawQuery("SELECT category_id, occurred, amount FROM movement WHERE id=?", arrayOf(id.toString())).use {
             check(it.moveToFirst())
@@ -343,7 +386,9 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             removeContribution(entry.id)
             val args = arrayOf(entry.id.toString())
             update("movement", data, "id=?", args)
-            update("deposit",values("amount" to entry.amount.exact(),"created" to entry.time.withNano(0).toString()),"movement_id=?",args)
+            val signed=if(entry.category.kind==Kind.RETURN) -entry.amount else entry.amount
+            if(update("deposit",values("amount" to signed.exact(),"created" to entry.time.withNano(0).toString()),"movement_id=?",args)>0)
+                checkSavings()
             delete("product", "movement_id=?", args)
             entry.id
         }
@@ -368,7 +413,9 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         if (rawQuery("SELECT 1 FROM debt_event WHERE parent_id=? LIMIT 1", arrayOf(id.toString())).use { it.moveToFirst() })
             throw UserError("Сначала удалите возвраты во вкладке «Долги».")
         removeContribution(id)
+        val linked=rawQuery("SELECT 1 FROM deposit WHERE movement_id=?",arrayOf(id.toString())).use { it.moveToFirst() }
         delete("movement", "id=?", arrayOf(id.toString()))
+        if(linked) checkSavings()
     }
 
     fun products(id: Long): List<Product> = readableDatabase.rawQuery(
@@ -379,15 +426,18 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     fun activeMonths(): List<YearMonth> = readableDatabase
-        .rawQuery("SELECT DISTINCT period FROM subtotal ORDER BY period", null)
+        .rawQuery("SELECT DISTINCT period FROM subtotal JOIN category ON category.id=subtotal.category_id WHERE kind IN ('EXPENSE','INCOME') ORDER BY period", null)
         .readRows { YearMonth.parse(getString(0)) }
 
-    fun categories() = readableDatabase.rawQuery("SELECT * FROM category ORDER BY id", null)
+    fun categories() = allCategories().filterNot { it.kind.isTransfer }
+
+    internal fun allCategories() = readableDatabase.rawQuery("SELECT * FROM category ORDER BY id", null)
         .readRows { category() }
 
-    fun report(period: Period): Report {
-        val categories = categories()
-        val kinds = categories.associate { it.id to it.kind }
+    fun report(period: Period, tileOrder:Boolean=false): Report {
+        val all = if(tileOrder) orderedCategories() else allCategories()
+        val categories = all.filterNot { it.kind.isTransfer }
+        val kinds = all.associate { it.id to it.kind }
         val amounts = mutableMapOf<Long, BigDecimal>()
         val months = MutableList(12) { Totals() }
         var selected = Totals()
@@ -402,6 +452,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
                 val kind = kinds.getValue(id)
                 val amount = it.getString(2).toBigDecimal()
                 closing = closing.add(kind, amount)
+                if(kind.isTransfer) continue
                 val key = it.getString(1)
                 if (!key.startsWith(year)) continue
                 val month = key.takeLast(2).toInt() - 1

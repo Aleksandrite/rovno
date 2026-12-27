@@ -58,6 +58,7 @@ fun MainActivity.settings(): View = header().apply {
         applyAppearance(it == 1)
     }, top = 8)
     appearance.divider(14)
+    appearance.divider(14)
     appearance.put(toggle("Визуализация накоплений",showDecor).apply {
         setOnCheckedChangeListener { _, checked ->
             getSharedPreferences("balance",0).edit().putBoolean("hideDecor",!checked).apply()

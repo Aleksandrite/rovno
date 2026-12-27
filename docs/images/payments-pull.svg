@@ -1,0 +1,52 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1160" height="675" viewBox="0 0 1160 675">
+  <title>Как раскрыть регулярные операции</title>
+  <desc>Потяните нижнюю полоску вниз, чтобы увидеть все платежи в два столбца. Потяните вверх, чтобы свернуть.</desc>
+  <defs>
+    <linearGradient id="bg" x2="0.8" y2="1"><stop stop-color="#172742"/><stop offset="1" stop-color="#0e1420"/></linearGradient>
+    <clipPath id="window"><rect width="442" height="120" rx="0"/></clipPath>
+    <g id="wifi" fill="none" stroke="#90beff" stroke-width="2.7" stroke-linecap="round">
+      <circle r="17" fill="#334765" stroke="none"/><path d="M-10 -4Q0 -13 10 -4M-6 0Q0 -5 6 0M-2 4Q0 2 2 4"/><circle cy="8" r="1.5" fill="#90beff" stroke="none"/>
+    </g>
+    <g id="house" fill="none" stroke="#c8a9ff" stroke-width="2.4" stroke-linejoin="round">
+      <circle r="17" fill="#41395c" stroke="none"/><path d="M-8 9V-8H6V9M-11 9H11M-4 -3H-2M1 -3H3M-4 1H-2M1 1H3M-3 9V5H1V9"/>
+    </g>
+    <g id="music" fill="#c8a9ff">
+      <circle r="17" fill="#41395c"/><path d="M-4 6V-6L7 -9V3" stroke="#c8a9ff" stroke-width="2.5" fill="none"/><ellipse cx="-7" cy="6" rx="4" ry="3"/><ellipse cx="4" cy="4" rx="4" ry="3"/>
+    </g>
+    <g id="phone" fill="#68e6bc">
+      <circle r="17" fill="#24464b"/><rect x="-6" y="-10" width="12" height="20" rx="3" stroke="#68e6bc" stroke-width="2" fill="none"/><circle cy="6" r="1.4"/>
+    </g>
+    <g id="A"><use xlink:href="#wifi" x="30" y="29"/><text x="57" y="36" fill="#b3c0d5" font-size="18">12 янв</text><text x="15" y="73">Интернет</text><text x="15" y="101" font-weight="600">650 ₽</text></g>
+    <g id="B"><use xlink:href="#house" x="30" y="29"/><text x="57" y="36" fill="#b3c0d5" font-size="18">15 янв</text><text x="15" y="73">Аренда</text><text x="15" y="101" font-weight="600">25 000 ₽</text></g>
+    <g id="C"><use xlink:href="#music" x="30" y="29"/><text x="57" y="36" fill="#b3c0d5" font-size="18">17 янв</text><text x="15" y="73">Музыка</text><text x="15" y="101" font-weight="600">299 ₽</text></g>
+    <g id="D"><use xlink:href="#phone" x="30" y="29"/><text x="57" y="36" fill="#b3c0d5" font-size="18">20 янв</text><text x="15" y="73">МТС</text><text x="15" y="101" font-weight="600">450 ₽</text></g>
+    <g id="head"><text font-size="24" font-weight="600" x="22" y="49">Регулярные операции</text><circle cx="441" cy="40" r="22" fill="#293448"/><path d="M430 40H452M441 29V51" stroke="#97c2ff" stroke-width="3" stroke-linecap="round"/></g>
+  </defs>
+  <rect width="1160" height="675" rx="34" fill="url(#bg)"/>
+  <g font-family="Open Sans, sans-serif" font-size="21" fill="#f3f6ff">
+    <text x="56" y="76" font-size="38" font-weight="700">Как увидеть все платежи</text>
+    <text x="56" y="122" font-size="23" fill="#b3c3dc">Листайте плитки в стороны или раскройте карточку целиком.</text>
+    <g transform="translate(56 173)">
+      <rect width="482" height="241" rx="29" fill="#1a2130" stroke="#354056"/>
+      <use xlink:href="#head"/>
+      <g transform="translate(20 76)" clip-path="url(#window)">
+        <g fill="#273247"><rect width="182" height="120" rx="19"/><rect x="194" width="182" height="120" rx="19"/><rect x="388" width="182" height="120" rx="19"/></g>
+        <use xlink:href="#A"/><use xlink:href="#B" x="194"/><use xlink:href="#C" x="388"/>
+      </g>
+      <rect x="204" y="216" width="74" height="6" rx="3" fill="#aacdff"/>
+      <circle cx="241" cy="219" r="25" fill="#75afff" fill-opacity=".12" stroke="#88bcff" stroke-width="2"/>
+      <path d="M241 250V368M223 350L241 368L259 350" fill="none" stroke="#8abaff" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+      <text x="241" y="434" text-anchor="middle" font-size="24" fill="#a3c8ff" font-weight="600">Потяните полоску вниз</text>
+    </g>
+    <g transform="translate(622 173)">
+      <rect width="482" height="373" rx="29" fill="#1a2130" stroke="#354056"/>
+      <use xlink:href="#head"/>
+      <g transform="translate(20 76)">
+        <g fill="#273247"><rect width="215" height="120" rx="19"/><rect x="227" width="215" height="120" rx="19"/><rect y="132" width="215" height="120" rx="19"/><rect x="227" y="132" width="215" height="120" rx="19"/></g>
+        <use xlink:href="#A"/><use xlink:href="#B" x="227"/><use xlink:href="#C" y="132"/><use xlink:href="#D" x="227" y="132"/>
+      </g>
+      <rect x="204" y="348" width="74" height="6" rx="3" fill="#8396b2"/>
+      <text x="241" y="434" text-anchor="middle" font-size="24" fill="#a3c8ff" font-weight="600">Потяните вверх, чтобы свернуть</text>
+    </g>
+  </g>
+</svg>

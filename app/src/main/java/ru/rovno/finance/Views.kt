@@ -32,7 +32,7 @@ val surface get() = if (bankTheme) 0xff1d1d1f.toInt() else 0xff191f2c.toInt()
 val field get() = if (bankTheme) 0xff333336.toInt() else 0xff242e40.toInt()
 val stroke get() = if (bankTheme) 0x0dffffff else 0x18c8d6fe
 val accent get() = if (bankTheme) 0xff236bce.toInt() else 0xff386ad7.toInt()
-val Kind.color get() = if (this == Kind.INCOME) green else if (bankTheme) ink else coral
+val Kind.color get() = if(isTransfer) blue else if (this == Kind.INCOME) green else if (bankTheme) ink else coral
 
 fun tint(color: Int, alpha: Int) = (color and 0xffffff) or (alpha shl 24)
 fun shape(color: Int, radius: Int = 18, border: Int = 0) = GradientDrawable().apply {

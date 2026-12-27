@@ -94,8 +94,8 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
         }
     }
     selectTab()
-    kinds = box.put(segment(Kind.entries.map { it.title }, statsKind.ordinal) {
-        statsKind = Kind.entries[it]
+    kinds = box.put(segment(Kind.budget.map { it.title }, statsKind.ordinal) {
+        statsKind = Kind.budget[it]
         statsCategoryId = null
         statsSubcategory = null
         render()

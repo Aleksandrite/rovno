@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.*
 import android.view.Gravity
 import android.view.View
-import android.view.MotionEvent
 import android.widget.FrameLayout
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -31,6 +30,7 @@ internal enum class Design(val title:String) {
 
 internal data class Goal(val id: Long, val title: String, val target: BigDecimal, val deposits: List<Deposit>, val design: Design, val slot:Int, val comment:String) {
     val saved = deposits.fold(BigDecimal.ZERO) { sum,d -> sum+d.value }
+    val onAccount = deposits.filter { it.movementId!=null }.sumOf { it.value }
     val fullPercent = saved.multiply(100.toBigDecimal()).divide(target,0,RoundingMode.DOWN).toBigIntegerExact()
     val percent = fullPercent.min(Int.MAX_VALUE.toBigInteger()).toInt()
     val ratio = saved.divide(target,java.math.MathContext.DECIMAL64).toFloat()
@@ -41,7 +41,7 @@ internal fun Ledger.goals(): List<Goal> = readableDatabase.run {
     val payments = mutableMapOf<Long,MutableList<Deposit>>()
     rawQuery("SELECT goal_id,id,amount,created,movement_id FROM deposit ORDER BY id DESC",null).use {
         while(it.moveToNext()) payments.getOrPut(it.getLong(0)){mutableListOf()}.add(
-            Deposit(it.getLong(1),requireNotNull(parseAmount(it.getString(2))),LocalDateTime.parse(it.getString(3)),if(it.isNull(4)) null else it.getLong(4)))
+            Deposit(it.getLong(1),it.getString(2).toBigDecimal(),LocalDateTime.parse(it.getString(3)),if(it.isNull(4)) null else it.getLong(4)))
     }
     rawQuery("SELECT id,title,target,design,slot,comment FROM goal ORDER BY id DESC",null).use {
         buildList {
@@ -76,6 +76,8 @@ internal fun Ledger.reorderPins(ids:List<Long>) = writableDatabase.atomic {
 }
 
 internal fun Ledger.removeGoal(id:Long) = writableDatabase.atomic {
+    val goal=goals().single { it.id==id }
+    if(goal.onAccount.signum()>0) withdraw(id,goal.onAccount.exact())
     delete("goal","id=?",arrayOf(id.toString()))
     writePins(goals().filter { it.slot>=0 }.map { it.id })
 }
@@ -94,6 +96,39 @@ internal fun Ledger.saveGoal(id:Long?, name:String, amount:String, design:Design
     id
 }
 
+internal fun SQLiteDatabase.transferCategory(kind: Kind): Category {
+    require(kind.isTransfer)
+    val existing=rawQuery("SELECT id FROM category WHERE kind=? ORDER BY id LIMIT 1",arrayOf(kind.name)).use {
+        if(it.moveToFirst()) it.getLong(0) else null
+    }
+    val id=existing ?: insertOrThrow("category",null,values("kind" to kind.name,"title" to "Переводы",
+        "icon" to "💸","subs" to "","shopping" to false))
+    return Category(id,kind,"Переводы","💸")
+}
+
+internal fun Ledger.checkSavings() {
+    if(goals().any { it.onAccount.signum()<0 || it.saved<it.onAccount })
+        throw UserError("Сначала отмените снятие из цели")
+}
+
+internal fun Ledger.withdraw(id: Long, amount: String) = writableDatabase.atomic {
+    val g=goals().firstOrNull { it.id==id } ?: throw UserError("Цель не найдена")
+    val requested=parseAmount(amount) ?: throw UserError("Введите сумму")
+    if(requested>g.saved) throw UserError("В цели недостаточно денег")
+    val now=LocalDateTime.now().withNano(0)
+    val back=requested.min(g.onAccount)
+    fun record(value:BigDecimal, movement:Long?=null) {
+        val fields=values("goal_id" to id,"amount" to (-value).exact(),"created" to now.toString())
+        if(movement!=null) fields.put("movement_id",movement)
+        insertOrThrow("deposit",null,fields)
+    }
+    if(back.signum()>0) {
+        val entry=Entry(0,transferCategory(Kind.RETURN),back,now,subcategory="Из цели «${g.title}»")
+        record(back,saveEntry(entry))
+    }
+    if(requested>back) record(requested-back)
+}
+
 // A null card denotes a manual deposit. An empty label is a real transfer without a card.
 internal fun Ledger.deposit(id:Long, amount:String, account:String?=null) = writableDatabase.atomic {
     val goal=goals().firstOrNull { it.id==id } ?: throw UserError("Цель не найдена")
@@ -101,10 +136,7 @@ internal fun Ledger.deposit(id:Long, amount:String, account:String?=null) = writ
     val now=LocalDateTime.now().withNano(0)
     val fields=values("goal_id" to id,"amount" to value.exact(),"created" to now.toString())
     if(account!=null) {
-        val template=Category(0,Kind.EXPENSE,"Переводы","💸")
-        val transfers=categories().firstOrNull {
-            !it.archived && !it.debt && it.kind==Kind.EXPENSE && it.name.subKey() in listOf("перевод","переводы")
-        } ?: template.copy(id=saveCategory(template))
+        val transfers=transferCategory(Kind.TRANSFER)
         val entry=Entry(0,transfers,value,now,subcategory="На цель «${goal.title}»",card=account)
         fields.put("movement_id",saveEntry(entry))
     }
@@ -118,6 +150,7 @@ internal fun Ledger.cancelDeposit(id:Long) = writableDatabase.atomic {
         if(it.isNull(0)) null else it.getLong(0)
     }
     if(linked!=null) deleteEntry(linked) else delete("deposit","id=?",key)
+    checkSavings()
 }
 
 internal fun MainActivity.goalPage(items:List<Goal>) = header().apply {
@@ -147,7 +180,22 @@ internal fun MainActivity.goalPage(items:List<Goal>) = header().apply {
         detail.put(figure(amountText(g.saved),19),top=4)
         detail.put(figure("из "+amountText(g.target),15,muted),top=3)
         if(g.saved>=g.target && !privacy.hidden) box.put(label("Цель достигнута!",17,green,true,Gravity.CENTER),top=12)
-        box.put(button("Пополнить") { goalInput(g) },top=14)
+        val actions=box.put(row(),top=14)
+        actions.put(button("Пополнить") { goalInput(g) },0,fill,1f)
+        actions.put(button("Снять") {
+            val s=Sheet(this@goalPage,"Забрать из цели")
+            s.text(g.title+" · "+amountText(g.saved))
+            s.text("Сначала на баланс вернутся деньги со счёта (до "+amountText(g.onAccount)+"). Остаток уменьшит накопления без изменения баланса.")
+            val input=moneyInput(s.body,"Сумма, ₽","",top=10).amount
+            s.action("Забрать") {
+                val amount=input.text.toString()
+                s.commit({ withdraw(g.id,amount) })
+            }
+            s.show()
+        }.apply {
+            isEnabled=g.saved.signum()>0
+            if(!isEnabled) alpha=.45f
+        },0,fill,1f,left=10)
     }
 }
 
@@ -157,12 +205,12 @@ private fun MainActivity.goalEditor(goal:Goal?) {
     val money=moneyInput(s.body,"Сколько нужно, ₽",goal?.target?.exact().orEmpty(),top=10).amount
     val note=s.body.put(input("Комментарий",goal?.comment.orEmpty(),lines=4),top=10)
     s.caption("Дизайн копилки")
-    val picker=DesignPicker(this,goal?.design ?: Design.PIG)
+    val picker=designPicker(this,goal?.design ?: Design.PIG)
     s.body.put(picker,h=140.dp,top=8)
     s.action(if(goal==null) "Создать цель" else "Сохранить") {
         val amount=money.text.toString()
         val name=title.text.toString()
-        val design=picker.selectedStyle
+        val design=Design.entries[picker.selectedIndex]
         val comment=note.value
         s.commit({ saveGoal(goal?.id,name,amount,design,comment) }) { refresh(goal!=null) }
     }
@@ -200,7 +248,7 @@ private fun MainActivity.goalInput(goal:Goal) {
     }
     selected=picker.second
     accountDetails.put(picker.first)
-    accountDetails.put(label("Баланс уменьшится на сумму пополнения. Расход появится в «Переводах» с пометкой «На цель „${goal.title}“».",14,muted),top=10)
+    accountDetails.put(label("Доступный баланс уменьшится. Перевод на цель не входит в расходы.",14,muted),top=10)
     s.body.put(action,top=16)
     s.show()
 }
@@ -210,18 +258,20 @@ private fun MainActivity.goalHistory(goal:Goal) {
     s.text(goal.title)
     if(goal.deposits.isEmpty()) s.text("Пополнений пока нет")
     for(d in goal.deposits) {
-        if(d.movementId!=null) s.body.put(label("Со счёта · Переводы",13,blue),top=12)
+        val out=d.value.signum()<0
+        val undo=if(out) "Отменить снятие" else "Отменить пополнение"
+        s.body.put(label(if(d.movementId==null) "Без изменения баланса" else if(out) "На счёт" else "Со счёта",13,blue),top=12)
         val line=s.body.put(row(),top=8)
         line.put(label(d.time.format(DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm")),14,muted),0,wrap,1f)
-        line.put(figure(amountText(d.value),16,green),0,wrap,1f)
-        line.put(roundButton(R.drawable.ic_close,"Отменить пополнение",{
-            confirm("Отменить пополнение?",amountText(d.value)+if(d.movementId!=null) " · Связанный расход тоже будет удалён." else "","Отменить пополнение") {
+        line.put(figure(amountText(d.value),16,if(out) coral else green),0,wrap,1f)
+        line.put(roundButton(R.drawable.ic_close,undo,{
+            confirm("$undo?",amountText(d.value)+if(d.movementId!=null) " · Связанный перевод тоже будет удалён." else "",undo) {
                 s.commit({ cancelDeposit(d.id) })
             }
         }),40.dp,40.dp)
     }
     s.action("Удалить цель",true) {
-        confirm("Удалить цель?", "Пополнения будут удалены. Расходы в истории и баланс сохранятся.", "Удалить") {
+        confirm("Удалить цель?", "На баланс вернётся "+amountText(goal.onAccount)+". Переводы останутся в истории. Накопления без списания будут удалены.", "Удалить") {
             s.commit({ removeGoal(goal.id) })
         }
     }
@@ -324,111 +374,16 @@ private class SavingsIcon(context:Context,val design:Design,val percent:Int,val 
     }
 }
 
-private class DesignPicker(host:MainActivity, initial:Design):FrameLayout(host) {
-    var selectedStyle=initial
-        private set
-    private val track=FrameLayout(host)
-    private val pages=Design.entries.map { style ->
+private fun designPicker(host:MainActivity,initial:Design)=SwipePicker(
+    host,initial.ordinal,"Дизайн копилки",Design.entries.map { it.title },
+    Design.entries.map { style ->
         host.column().apply {
             gravity=Gravity.CENTER
             put(SavingsIcon(host,style,60),116.dp,94.dp)
             put(host.label(style.title,16,ink,true,Gravity.CENTER),top=6)
-            track.addView(this,LayoutParams(fill,fill))
         }
     }
-    private var start=0f
-    private var shift=0f
-    private var pressedX=0f
-    private var tapped=true
-    private var settling:android.animation.ValueAnimator?=null
-    private val stride get() = (track.width*.425f).coerceAtLeast(1f)
-
-    private fun position(distance:Float) {
-        shift=distance
-        pages.forEachIndexed { index,page ->
-            val relative=index-selectedStyle.ordinal+distance/stride
-            val offset=relative-4f*kotlin.math.floor((relative+2f)/4f)
-            val away=kotlin.math.abs(offset).coerceAtMost(1f)
-            page.translationX=offset*stride
-            page.alpha=1f-.57f*away
-            page.scaleX=1f-.22f*away
-            page.scaleY=page.scaleX
-            page.isSelected=index==selectedStyle.ordinal
-            page.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
-    }
-
-    private fun move(step:Int) {
-        settling?.cancel()
-        selectedStyle=Design.entries[(selectedStyle.ordinal+step+pages.size)%pages.size]
-        track.contentDescription="Дизайн копилки · "+selectedStyle.title
-        position(shift+step*stride)
-        settling=android.animation.ValueAnimator.ofFloat(shift,0f).apply {
-            duration=185
-            addUpdateListener { position(it.animatedValue as Float) }
-            start()
-        }
-        if(step!=0) announceForAccessibility(selectedStyle.title)
-    }
-
-    override fun onDetachedFromWindow() {
-        settling?.cancel()
-        super.onDetachedFromWindow()
-    }
-
-    init {
-        background=shape(field,18)
-        clipToOutline=true
-        addView(track,LayoutParams(fill,fill))
-        track.contentDescription="Дизайн копилки · "+selectedStyle.title
-        track.isFocusable=true
-        track.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> position(shift) }
-        track.setAccessibilityDelegate(object:View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host:View,info:android.view.accessibility.AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host,info)
-                info.isScrollable=true
-                info.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                info.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-            }
-            override fun performAccessibilityAction(host:View,action:Int,args:android.os.Bundle?):Boolean {
-                when(action) {
-                    android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> move(1)
-                    android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> move(-1)
-                    else -> return super.performAccessibilityAction(host,action,args)
-                }
-                return true
-            }
-        })
-        track.setOnTouchListener { v,e ->
-            when(e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    settling?.cancel()
-                    pressedX=e.x
-                    tapped=true
-                    start=e.x-shift
-                    v.parent.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if(kotlin.math.abs(e.x-pressedX)>8.dp) tapped=false
-                    position((e.x-start).coerceIn(-stride,stride))
-                }
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
-                    v.parent.requestDisallowInterceptTouchEvent(false)
-                    val threshold=minOf(42.dp.toFloat(),stride*.28f)
-                    move(when {
-                        e.actionMasked==MotionEvent.ACTION_CANCEL -> 0
-                        tapped && kotlin.math.abs(e.x-pressedX)<=8.dp && e.x>v.width/2f+stride/2 -> 1
-                        tapped && kotlin.math.abs(e.x-pressedX)<=8.dp && e.x<v.width/2f-stride/2 -> -1
-                        shift < -threshold -> 1
-                        shift > threshold -> -1
-                        else -> 0
-                    })
-                }
-            }
-            true
-        }
-    }
-}
+)
 
 internal data class LooseCoin(val x:Float,val y:Float,val radius:Float,val angle:Float,val tilt:Float)
 

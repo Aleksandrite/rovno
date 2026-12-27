@@ -45,7 +45,12 @@ fun BigDecimal.rubles(): String =
     (if (signum() < 0) "−" else "") + groupedDigits(abs().exact()) + " ₽"
 
 enum class Kind(val title: String, val singular: String) {
-    EXPENSE("Расходы", "Расход"), INCOME("Доходы", "Доход")
+    EXPENSE("Расходы", "Расход"), INCOME("Доходы", "Доход"),
+    TRANSFER("Переводы", "Перевод на цель"), RETURN("Переводы", "Возврат из цели");
+
+    val isTransfer get() = this == TRANSFER || this == RETURN
+    val incoming get() = this == INCOME || this == RETURN
+    companion object { val budget = listOf(EXPENSE, INCOME) }
 }
 
 data class Category(
@@ -76,11 +81,13 @@ data class Entry(
 
 internal val Entry.subLabel get() = trip?.description(subcategory) ?: subcategory
 
-data class Totals(val income: BigDecimal = BigDecimal.ZERO, val expense: BigDecimal = BigDecimal.ZERO) {
-    val balance: BigDecimal get() = income - expense
+data class Totals(val income: BigDecimal = BigDecimal.ZERO, val expense: BigDecimal = BigDecimal.ZERO, val transfers: BigDecimal = BigDecimal.ZERO) {
+    val balance: BigDecimal get() = income - expense + transfers
     fun add(kind: Kind, amount: BigDecimal): Totals = when (kind) {
         Kind.EXPENSE -> copy(expense = expense + amount)
         Kind.INCOME -> copy(income = income + amount)
+        Kind.TRANSFER -> copy(transfers = transfers - amount)
+        Kind.RETURN -> copy(transfers = transfers + amount)
     }
 }
 
