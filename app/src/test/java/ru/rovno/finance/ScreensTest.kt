@@ -52,10 +52,11 @@ class ScreensTest {
                 waitForReply()
             }
             assertNull(dialogRoot.find("Отправить · Своя сумма"))
+            val start=android.os.SystemClock.uptimeMillis()
             var typing=false
             for(frame in 1..32) {
                 ui.idleFor(Duration.ofMillis(40))
-                assertNull(dialogRoot.find("Отправить · Своя сумма"))
+                if(dialogRoot.find("Отправить · Своя сумма")!=null) fail("Early controls at frame $frame, t=${android.os.SystemClock.uptimeMillis()-start}: "+dialogRoot.all().filterIsInstance<TextView>().joinToString { it.text })
                 if(dialogRoot.find("Балансирующий печатает")!=null) {
                     typing=true
                     break
