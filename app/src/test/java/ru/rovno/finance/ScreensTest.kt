@@ -46,11 +46,15 @@ class ScreensTest {
             val root=host.findViewById<View>(android.R.id.content)
             await { root.find("Задать лимит")!=null }
             host.forecastChat(data)
-            fun waitForReply()=repeat(23) { ui.idleFor(Duration.ofMillis(40)) }
+            fun waitForReply()=repeat(108) { ui.idleFor(Duration.ofMillis(40)) }
             fun send(text:String) {
                 dialogRoot.click("Отправить · "+text)
                 waitForReply()
             }
+            assertNull(dialogRoot.find("Отправить · Своя сумма"))
+            ui.idleFor(Duration.ofMillis(600))
+            assertNotNull(dialogRoot.find("Балансирующий печатает"))
+            assertNull(dialogRoot.find("Отправить · Своя сумма"))
             waitForReply()
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("4\u00a0343.85\u00a0₽") })
             capture(dialogRoot,"budget-narrow",320,760)
@@ -59,7 +63,7 @@ class ScreensTest {
             assertNull(dialogRoot.find("Назад"))
             assertNull(dialogRoot.find("Дальше"))
             capture(dialogRoot,"budget-keeper",320,760)
-            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.startsWith("В пределах установленного лимита") }
+            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.contains("В пределах установленного лимита") }
             assertTrue(keeper.text.endsWith("Какую сумму фиксируем?"))
             for(amount in listOf("60\u00a0730.76\u00a0₽","12\u00a0146.15\u00a0₽")) {
                 val pos=keeper.text.indexOf(amount)
@@ -106,7 +110,7 @@ class ScreensTest {
             val host=controller.get()
             val root=host.findViewById<View>(android.R.id.content)
             await { root.find("Задать лимит")!=null }
-            fun frames(n:Int=23)=repeat(n) { ui.idleFor(Duration.ofMillis(40)) }
+            fun frames(n:Int=108)=repeat(n) { ui.idleFor(Duration.ofMillis(40)) }
             fun send(text:String) {
                 dialogRoot.click("Отправить · "+text)
                 frames()
@@ -123,6 +127,7 @@ class ScreensTest {
             val reply=timeline.getChildAt(1)
             assertEquals(10.dp,reply.top-timeline.getChildAt(0).bottom)
             assertEquals(10.dp,timeline.getChildAt(2).top-reply.bottom)
+            assertEquals(16.dp,timeline.getChildAt(3).top-timeline.getChildAt(2).bottom)
             dialogRoot.click("Скрыть суммы")
             frames()
             assertFalse(contains(3000.toBigDecimal().chatRubles()))
@@ -214,13 +219,13 @@ class ScreensTest {
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
         try {
-            fun frames(count:Int=21)=repeat(count) { ui.idleFor(Duration.ofMillis(40)) }
+            fun frames(count:Int=108)=repeat(count) { ui.idleFor(Duration.ofMillis(40)) }
             fun open() {
                 root.click("Обсудить прогноз")
                 assertNotNull(dialogRoot.find("Строим бюджет 🧱"))
                 assertNotNull(dialogRoot.find("4 участника"))
                 assertEquals(fill,dialog.window!!.attributes.height)
-                frames(10)
+                frames()
             }
             fun send(text:String) {
                 dialogRoot.click("Отправить · "+text)
@@ -231,13 +236,21 @@ class ScreensTest {
                 assertNotNull(dialogRoot.find("Щедрый"))
                 val offer=dialogRoot.all().first { it.contentDescription?.startsWith("Выбрать · Балансирующий")==true }
                 assertTrue(offer.performClick())
-                frames(2)
+                frames(12)
             }
             open()
             capture(dialogRoot,"budget-start")
             send("Своя сумма")
-            dialogRoot.all().filterIsInstance<EditText>().first().setText("14250")
+            val limitForm=dialogRoot
+            limitForm.all().filterIsInstance<EditText>().first().setText("14000")
+            limitForm.click("Калькулятор")
+            "+250".forEach { dialogRoot.click("Клавиша $it") }
+            dialogRoot.click("Готово")
+            frames(3)
+            assertEquals("14 250",limitForm.all().filterIsInstance<EditText>().first().value)
+            assertNull(ctx.forecastPrefs.getString(Period().budgetKey,null))
             dialogRoot.click("Закрыть")
+            frames(12)
             open()
             assertEquals("14250",parseAmount(dialogRoot.all().filterIsInstance<EditText>().first().value)?.exact())
             dialogRoot.click("Ответить")
@@ -250,7 +263,7 @@ class ScreensTest {
             assertEquals(3,highestDot())
             frames(3)
             assertEquals(4,highestDot())
-            frames(10)
+            frames(17)
             assertNull(dialogRoot.find("Хранитель печатает"))
             assertNotNull(dialogRoot.find("Отправить · Отложу 1 600 ₽"))
             assertNotNull(dialogRoot.find("Отправить · Не откладывать — 0 ₽"))
@@ -259,14 +272,17 @@ class ScreensTest {
             assertTrue(options.zipWithNext().all { (a,b) -> b.top-a.bottom in 1.dp..4.dp })
             capture(dialogRoot,"budget-reserve")
             send("Давай поподробнее")
-            assertNotNull(dialogRoot.find("Отложу меньше"))
+            val replies=dialogRoot.all().mapNotNull { it.contentDescription?.toString() }
+                .filter { it.startsWith("Отправить · ") }.toList()
+            assertEquals(listOf("Отправить · Отложу 1 600 ₽","Отправить · Своя сумма","Отправить · Не откладывать"),replies)
             dialogRoot.click("Закрыть")
+            frames(12)
             assertNull(ctx.forecastPrefs.getString(Period().budgetKey,null))
             open()
-            assertNotNull(dialogRoot.find("Отложу меньше"))
-            send("Отложу меньше")
+            assertNull(dialogRoot.find("Отложу меньше"))
+            send("Своя сумма")
             val input=dialogRoot.all().filterIsInstance<EditText>().first()
-            input.setText("1600")
+            input.setText("8001")
             dialogRoot.click("Ответить")
             assertNotNull(input.error)
             input.setText("1200")
@@ -326,6 +342,7 @@ class ScreensTest {
             assertNotNull(dialogRoot.find("Отправить · Понятно, берём 60 730 ₽"))
             send("Понятно, берём 60 730 ₽")
             dialogRoot.click("Закрыть")
+            frames(12)
             assertEquals("14250",ctx.forecastPrefs.getString(key,null))
             open()
             checkActions()
@@ -341,15 +358,32 @@ class ScreensTest {
             dialogRoot.click("Ответить")
             frames()
             assertNull(dialogRoot.find("Отправить · Не откладывать — 0 ₽"))
-            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains(4250.toBigDecimal().chatRubles()) })
+            assertNotNull(dialogRoot.find("Отправить · Беру 5 625 ₽"))
             capture(dialogRoot,"budget-over")
-            send("Изменить сумму")
+            send("Давай план на 3 месяца")
+            frames(30)
+            val future=Period().after(1).budgetKey
+            assertNull(ctx.forecastPrefs.getString(future,null))
+            send("Оставить прежний лимит")
+            assertEquals("14250",ctx.forecastPrefs.getString(key,null))
+            assertNull(ctx.forecastPrefs.getString(future,null))
+            send("Обсудить ещё раз")
+            send("Своя сумма")
+            assertNotNull(dialogRoot.find("Калькулятор"))
+            send("Выбрать готовый ответ")
+            send("Давай план на 3 месяца")
+            frames(30)
+            send("Принять план")
+            assertEquals("5625",ctx.forecastPrefs.getString(future,null))
+            assertEquals("5250",ctx.forecastPrefs.getString(Period().after(3).budgetKey,null))
+            dialogRoot.click("Лимит — 5\u00a0250\u00a0₽")
+            frames()
             dialogRoot.all().filterIsInstance<EditText>().first().setText("6250")
             dialogRoot.click("Ответить")
             frames()
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("ровно ваш лимит") })
             send("Оставить лимит")
-            await { frames(1); root.find("Как вернуться к плану")!=null }
+            await { frames(1); root.find("Бюджет на период")!=null }
             open()
             checkActions()
             send("Убрать")

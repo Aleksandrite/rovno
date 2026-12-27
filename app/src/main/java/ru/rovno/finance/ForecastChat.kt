@@ -21,11 +21,10 @@ private val SpendingMode.color get()=when(this) {
     SpendingMode.BALANCED -> blue
     SpendingMode.FREE -> 0xffffc170.toInt()
 }
-private const val REPLY_MS=760L
+internal const val REPLY_MS=760L
 private const val TURN_GAP=10
 private const val DETAILS="Давай поподробнее"
 private const val CUSTOM="Своя сумма"
-private const val LESS="Отложу меньше"
 internal const val PLAN_PURCHASE="Да, планирую"
 
 private fun MainActivity.typingLine(mode:SpendingMode)=row().apply {
@@ -67,15 +66,16 @@ internal fun MainActivity.forecastChat(source:Forecast) {
     val greeter=SpendingMode.entries.random()
     var manageLimit=source.limit!=null
     fun money(value:BigDecimal)=if(privacy.hidden) HIDDEN_AMOUNT else value.chatRubles()
-    var typing:SpendingMode?=null
-    val handler=android.os.Handler(mainLooper)
-    var pending:Runnable?=null
-    fun stopReply() {
-        pending?.let { handler.removeCallbacks(it) }
-        pending=null
-        typing=null
-    }
-    sheet.onDismiss { stopReply() }
+    val delivery=ChatDelivery(sheet) { typingLine(it) }
+    sheet.onClosing={ delivery.reset() }
+    sheet.onDismiss { delivery.reset() }
+    var preview=draft.previewPlan
+    var pages=draft.planPages
+    var customNext=draft.nextAmount
+    var decision:String?=null
+    var savedPlan:List<BigDecimal> = emptyList()
+    var rejected=false
+    var firstOption=true
     fun currentMode()=SpendingMode.entries.find { it.name==forecastPrefs.getString("mode",null) }
         ?: SpendingMode.BALANCED
     fun choose(data:Forecast,mode:SpendingMode) {
@@ -89,7 +89,7 @@ internal fun MainActivity.forecastChat(source:Forecast) {
         if(data.limit==null) draft.restart() else draft.applied=true
         draft.save(this)
         saveForecast(data,mode)
-        stopReply()
+        delivery.reset()
         sheet.close()
         refresh(true)
     }
@@ -108,13 +108,16 @@ internal fun MainActivity.forecastChat(source:Forecast) {
     }
     var lastWasSent=false
     fun outgoing(text:String,sent:Boolean,note:String?=null,act:(()->Unit)?=null) {
+        if(sent) delivery.sent()
+        val gap=if(sent) TURN_GAP else if(firstOption) 16 else 2
+        if(!sent) firstOption=false
         lastWasSent=sent
         val message=body.put(row().apply {
             gravity=Gravity.CENTER_VERTICAL
             if(!sent) minimumHeight=48.dp
             if(!sent) contentDescription="Отправить · "+text.replace('\u00a0',' ')+(note?.let { " · $it" } ?: "")
             if(act!=null) tap(act)
-        },wrap,top=if(sent) TURN_GAP else 2,align=Gravity.END)
+        },wrap,top=gap,align=Gravity.END)
         val bubble=message.put(column().apply {
             gravity=Gravity.END
             background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -136,6 +139,7 @@ internal fun MainActivity.forecastChat(source:Forecast) {
         lastWasSent=false
         group.put(icon(mode.symbol,mode.color,20,34,tint(mode.color,30)),34.dp,34.dp)
         val messages=group.put(column(),0,wrap,1f,left=8)
+        delivery.register(mode,group,messages)
         // Explicit breaks keep decimal amounts intact and group adjacent bubbles under one name.
         val parts=if(mode==SpendingMode.SAVE) listOf(text) else text.lines()
         parts.forEachIndexed { index,part ->
@@ -158,11 +162,11 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             }
         }
     }
-    fun question(step:BudgetStep,detail:Boolean,wait:Boolean=false) {
-        if(!wait || detail) person(step.speaker,draft.question(step,false,privacy.hidden))
+    fun question(step:BudgetStep,detail:Boolean) {
+        person(step.speaker,draft.question(step,false,privacy.hidden))
         if(detail) {
             outgoing(DETAILS,true)
-            if(!wait) person(step.speaker,draft.question(step,true,privacy.hidden))
+            person(step.speaker,draft.question(step,true,privacy.hidden))
         }
     }
 
@@ -174,7 +178,6 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             else -> "Из лимита ${money(data.limit!!)} отложено ${money(reserved)}. До ${source.end.paymentDate()} доступно ${money(data.left)}."
         }
         for(mode in SpendingMode.entries) {
-            if(mode==typing) break
             val amount=data.allowance(mode)
             val caption=when {
                 privacy.hidden -> HIDDEN_AMOUNT
@@ -190,11 +193,17 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             }
             person(mode,if(mode==SpendingMode.SAVE) "$summary $pitch" else pitch,caption) { choose(data,mode) }
         }
-        if(typing==null) person(SpendingMode.BALANCED,
+        person(SpendingMode.BALANCED,
             "В «Финансах» столбики покажут траты за семь дней. Пунктир — дневная норма. Режим можно сменить свайпом.")
     }
 
-    fun render() {
+    fun render(animate:Boolean=true,afterReply:Boolean=false) {
+        delivery.reset()
+        firstOption=true
+        fun finish() {
+            if(animate) delivery.deliver(afterReply)
+            sheet.scrollToLatest()
+        }
         val step=draft.step
         val detail=draft.detailed
         val data=draft.forecast()
@@ -203,28 +212,21 @@ internal fun MainActivity.forecastChat(source:Forecast) {
         val small=left.portion(10)
         val asking=draft.prompt!=AmountPrompt.NONE
 
-        fun present(speakers:List<SpendingMode>,index:Int=0) {
-            if(!sheet.showing) return
-            typing=speakers.getOrNull(index)
-            render()
-            pending=if(typing==null) null else Runnable { present(speakers,index+1) }.also {
-                handler.postDelayed(it,REPLY_MS)
-            }
-        }
         fun respond() {
-            stopReply()
+            if(!preview) pages=1
+            draft.planPages=pages
+            draft.previewPlan=preview
+            draft.nextAmount=customNext
             draft.save(this)
-            val speaker=draft.pendingLoan?.let { draft.loanSpeaker(it) } ?: draft.step.speaker
-            present(if(draft.step==BudgetStep.OFFERS) SpendingMode.entries else listOf(speaker))
+            render(afterReply=true)
         }
         fun accept(value:BigDecimal,plan:Boolean=false) {
             draft.answer(value,plan)
             respond()
         }
-        fun openAmount(kind:AmountPrompt=AmountPrompt.CUSTOM) {
-            draft.prompt=kind
-            draft.save(this)
-            render()
+        fun openAmount() {
+            draft.prompt=AmountPrompt.CUSTOM
+            respond()
         }
         fun custom()=outgoing(CUSTOM,false) { openAmount() }
         fun details()=outgoing(DETAILS,false) {
@@ -256,11 +258,8 @@ internal fun MainActivity.forecastChat(source:Forecast) {
                     fun skip()=outgoing(if(detail || privacy.hidden || left.signum()==0) "Не откладывать" else "Не откладывать — 0\u00a0₽",false) { accept(zero) }
                     if(!detail) skip()
                     amountOption("Отложу ",large,"Отложить 20%")
-                    if(detail) {
-                        if(large>BigDecimal("0.01")) outgoing(LESS,false) { openAmount(AmountPrompt.LESS) }
-                        skip()
-                    }
                     if(left.signum()>0) custom()
+                    if(detail) skip()
                     if(!detail && large.signum()>0) details()
                 }
                 BudgetStep.PURCHASE -> {
@@ -286,18 +285,53 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             }
         }
 
+        fun saveDecision(values:List<BigDecimal>,decline:Boolean=false) {
+            if(!sheet.showing || source.today!=java.time.LocalDate.now()) {
+                sheet.close()
+                refresh(true)
+                message("Начался новый день. Откройте прогноз ещё раз.")
+                return
+            }
+            if(source.limit==null || !decline) {
+                val current=data.copy(savings=source.savings,upcoming=source.upcoming,cushion=source.cushion)
+                saveForecast(current,currentMode())
+            }
+            if(!decline) forecastPrefs.edit().apply {
+                values.forEachIndexed { index,value ->
+                    putString(source.period.after(index+1).budgetKey,value.exact())
+                }
+            }.apply()
+            savedPlan=values
+            rejected=decline
+            decision=when {
+                decline -> "Оставить прежний лимит"
+                values.size>1 -> "Принять план"
+                else -> "Беру"
+            }
+            draft.applied=true
+            customNext=false
+            draft.input=""
+            respond()
+            refresh(true)
+        }
+
         fun inputRow() {
-            val less=draft.prompt==AmountPrompt.LESS
-            outgoing(if(less) LESS else CUSTOM,true)
+            outgoing(CUSTOM,true)
             val hint=when {
-                less -> "Укажите сумму меньше ${money(large)}."
+                customNext -> "Какой лимит установим на следующий ${draft.periodName}?"
                 step==BudgetStep.LIMIT -> "Введите лимит на весь ${draft.periodName}, включая уже потраченное."
                 else -> "Укажите сумму в пределах остатка ${money(left)}."
             }
-            person(step.speaker,hint)
+            person(if(customNext) SpendingMode.BALANCED else step.speaker,hint)
             val line=body.put(row(),top=6)
-            val edit=line.put(input("Сумма, ₽",draft.input,decimal=true,limit=24),0,wrap,1f)
-            if(privacy.hidden) edit.transformationMethod=PasswordTransformationMethod.getInstance()
+            val box=line.put(column(),0,wrap,1f)
+            val field=moneyInput(box,"Сумма, ₽",draft.input,top=0)
+            val edit=field.amount
+            edit.filters=arrayOf(android.text.InputFilter.LengthFilter(24))
+            if(privacy.hidden) {
+                edit.transformationMethod=PasswordTransformationMethod.getInstance()
+                field.calculator.visibility=View.GONE
+            }
             edit.addTextChangedListener(object:TextWatcher {
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
@@ -310,7 +344,7 @@ internal fun MainActivity.forecastChat(source:Forecast) {
                 val value=parseAmount(edit.value)
                 when {
                     value==null || value.stripTrailingZeros().scale()>2 -> edit.invalid("Введите сумму в рублях и копейках")
-                    less && value>=large -> edit.invalid("Введите сумму меньше рекомендованной")
+                    customNext -> saveDecision(listOf(value))
                     step!=BudgetStep.LIMIT && value>left -> edit.invalid("Сумма больше доступного остатка")
                     else -> accept(value)
                 }
@@ -319,10 +353,10 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             edit.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             edit.setOnEditorActionListener { _,_,_ -> submit(); true }
             outgoing("Выбрать готовый ответ",false) {
+                customNext=false
                 draft.prompt=AmountPrompt.NONE
                 draft.input=""
-                draft.save(this)
-                render()
+                respond()
             }
         }
 
@@ -330,8 +364,9 @@ internal fun MainActivity.forecastChat(source:Forecast) {
         lastWasSent=false
         sheet.leading.removeAllViews()
         sheet.leading.addView(privacy.eye(),40.dp,40.dp)
-        if(manageLimit && source.limit!=null) {
-            val current=money(source.limit)
+        val existing=source.limit
+        if(manageLimit && existing!=null) {
+            val current=money(existing)
             person(greeter,when(greeter) {
                 SpendingMode.SAVE -> "На текущий ${draft.periodName} установлен лимит $current. Вы хотите изменить лимит или убрать его?"
                 SpendingMode.BALANCED -> "Сейчас лимит на ${draft.periodName} — $current. Хотите изменить лимит или убрать его?"
@@ -342,22 +377,38 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             }
             outgoing("Изменить",false) {
                 manageLimit=false
-                if(draft.applied) draft.restart()
+                if(draft.applied) {
+                    draft.restart()
+                    preview=false
+                    customNext=false
+                }
+                if(draft.step==BudgetStep.LIMIT && source.steps.isNotEmpty() &&
+                    !draft.detailed && draft.prompt==AmountPrompt.NONE) {
+                    draft.answer(existing)
+                }
                 respond()
             }
-            sheet.scrollToLatest()
+            finish()
             return
         }
         fun loanReply(loan:Debt,yes:Boolean,sent:Boolean) {
             outgoing(if(yes) "Да, отложим" else "Пока нет",sent) {
-                if(sent) draft.reconsiderLoan(loan) else draft.loanAnswers[loan.first.id]=yes
+                if(sent) {
+                    preview=false
+                    customNext=false
+                    decision=null
+                    draft.reconsiderLoan(loan)
+                } else draft.loanAnswers[loan.first.id]=yes
                 respond()
             }
         }
         draft.answers.forEachIndexed { index,answer ->
             question(answer.step,answer.detailed)
             outgoing(sentText(answer),true) {
-                stopReply()
+                delivery.reset()
+                preview=false
+                customNext=false
+                decision=null
                 draft.edit(index)
                 draft.save(this)
                 render()
@@ -371,28 +422,79 @@ internal fun MainActivity.forecastChat(source:Forecast) {
             }
         }
         val loan=draft.pendingLoan
+        val correction=step==BudgetStep.SAVINGS && data.steps.isNotEmpty()
         if(loan!=null) {
-            if(typing==null) {
-                person(draft.loanSpeaker(loan),draft.loanQuestion(loan,privacy.hidden))
-                loanReply(loan,true,false)
-                loanReply(loan,false,false)
+            person(draft.loanSpeaker(loan),draft.loanQuestion(loan,privacy.hidden))
+            loanReply(loan,true,false)
+            loanReply(loan,false,false)
+        } else if(correction) {
+            val balanced=SpendingMode.BALANCED
+            val plan=data.steps
+            val duration=if(source.period.yearMode) "3 года" else "3 месяца"
+            val more="Давай план на $duration"
+            val next="следующий ${draft.periodName}"
+            person(balanced,data.limitFeedback(privacy.hidden))
+            val nextPage="Показать следующие шаги"
+            val pageCount=(plan.size+2)/3
+            if(preview) {
+                repeat(pages.coerceIn(1,pageCount)) { index ->
+                    outgoing(if(index==0) more else nextPage,true) {
+                        pages=maxOf(index,1)
+                        preview=index>0
+                        customNext=false
+                        respond()
+                    }
+                    person(balanced,data.planPreview(privacy.hidden,index))
+                }
+            }
+            val result=decision
+            when {
+                result!=null -> {
+                    outgoing(if(savedPlan.size==1) "$result ${money(savedPlan.first())}" else result,true)
+                    val confirmation=when {
+                        rejected -> "Хорошо, оставляем лимит ${money(source.limit ?: requireNotNull(data.limit))}. Будущие лимиты не меняю."
+                        savedPlan.size>1 -> "План сохранён. Лимит на $next — ${money(savedPlan.first())}. В начале каждого периода он сменится автоматически."
+                        else -> "Готово. На $next установили ${money(savedPlan.first())}."
+                    }
+                    person(balanced,confirmation)
+                    outgoing("Обсудить ещё раз",false) {
+                        preview=false
+                        decision=null
+                        respond()
+                    }
+                    outgoing("Готово",false) { sheet.close() }
+                }
+                customNext -> inputRow()
+                else -> {
+                    if(preview) {
+                        outgoing("Принять план",false) {
+                            saveDecision(if(pages==1) data.firstThree() else plan.take(pages*3))
+                        }
+                        if(pages<pageCount) outgoing(nextPage,false) { pages++; respond() }
+                    } else {
+                        outgoing(if(privacy.hidden) "Беру предложенный лимит" else "Беру ${money(plan.first())}",false) {
+                            saveDecision(listOf(plan.first()))
+                        }
+                        outgoing(more,false) { pages=1; preview=true; respond() }
+                    }
+                    outgoing("Оставить прежний лимит",false) { saveDecision(emptyList(),true) }
+                    outgoing(CUSTOM,false) { draft.input=""; customNext=true; respond() }
+                }
             }
         } else if(step==BudgetStep.OFFERS) {
             offers(data)
-            if(typing==null) outgoing("Начать заново",false) {
+            outgoing("Начать заново",false) {
                 draft.restart()
                 respond()
             }
         } else {
-            question(step,detail,typing!=null)
-            if(typing==null) {
-                if(asking) inputRow() else options()
-            }
+            question(step,detail)
+            if(asking) inputRow() else options()
         }
-        typing?.let { body.put(typingLine(it),top=if(lastWasSent) TURN_GAP else 6) }
-        sheet.scrollToLatest()
+        finish()
     }
-    sheet.privacyChanged={ render() }
-    render()
+    sheet.privacyChanged={ render(animate=false) }
+    val resumed=!manageLimit && (draft.answers.isNotEmpty() || draft.detailed || draft.prompt!=AmountPrompt.NONE)
+    render(animate=!resumed)
     sheet.show()
 }

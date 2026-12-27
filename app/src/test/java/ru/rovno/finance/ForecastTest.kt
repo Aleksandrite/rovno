@@ -63,12 +63,13 @@ class ForecastTest {
         val goal=data.copy(limit=15000.toBigDecimal(),spent=16000.toBigDecimal())
         val answer=goal.limitFeedback(false)
         assertTrue(answer.contains(1000.toBigDecimal().chatRubles()))
-        assertTrue(answer.contains(14000.toBigDecimal().chatRubles()))
+        assertTrue(answer.contains(15000.toBigDecimal().chatRubles()))
         assertFalse(goal.limitFeedback(true).any { it.isDigit() })
         assertTrue(goal.copy(spent=goal.limit!!).limitFeedback(false).contains("ровно"))
         assertTrue(goal.copy(spent=31000.toBigDecimal()).limitFeedback(false).contains("постепенно"))
         val scheduled=goal.copy(spent=14500.toBigDecimal(),scheduled=1500.toBigDecimal())
-        assertTrue(scheduled.limitFeedback(false).contains(14000.toBigDecimal().chatRubles()))
+        assertTrue(scheduled.limitFeedback(false).contains("в лимите"))
+        assertTrue(scheduled.steps.isEmpty())
         val category=Category(31,Kind.EXPENSE,"Связь","☎")
         val today=LocalDate.of(2028,1,31)
         val bill=Schedule("Связь",category,300.toBigDecimal(),today)
@@ -80,6 +81,25 @@ class ForecastTest {
         assertTrue(interval.record(LocalDate.of(2028,3,31),31,300.toBigDecimal(),"Связь",""))
         assertFalse(interval.record(LocalDate.of(2028,3,31),31,300.toBigDecimal(),"Связь",""))
         assertEquals("3300",interval.remaining.exact())
+    }
+
+    @Test fun gradualPlanUsesActualAndNeverCutsMoreThanTenPercent() {
+        val goal=data.copy(limit=15000.toBigDecimal(),spent="28530.14".toBigDecimal())
+        assertEquals(listOf("25677.13","23109.42","20798.48"),goal.firstThree().map { it.exact() })
+        assertEquals(7,goal.steps.size)
+        assertEquals("15000",goal.steps.last().exact())
+        val huge=goal.copy(spent=1000000.toBigDecimal())
+        assertTrue(huge.steps.size>30)
+        for((previous,next) in (listOf(huge.spent)+huge.steps).zipWithNext()) {
+            assertTrue(next>=previous*"0.9".toBigDecimal() && next<previous)
+        }
+        assertEquals(listOf("18000","16200","15000"),goal.copy(spent=20000.toBigDecimal()).firstThree().map { it.exact() })
+        assertTrue(goal.copy(bookedAhead=14000.toBigDecimal()).steps.isEmpty())
+        assertTrue(goal.copy(limit=null).steps.isEmpty())
+        assertTrue(goal.copy(spent=15000.toBigDecimal()).steps.isEmpty())
+        assertEquals("month-2027-01",goal.period.after(1).budgetKey)
+        assertEquals("year-2027",goal.period.copy(yearMode=true).after(1).budgetKey)
+        assertFalse(goal.planPreview(true).contains("677"))
     }
 
     @Test fun finalDaysIncludeToday() {

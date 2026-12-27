@@ -49,7 +49,8 @@ internal fun MainActivity.forecastPanel(data:Forecast,steps:Boolean=resources.co
     val prompt=heading.put(column(),0,wrap,1f)
     prompt.put(label(when {
         data.limit==null || privacy.hidden -> "Безопасно тратить в день"
-        data.committed>=data.limit -> "Как вернуться к плану"
+        data.actual>data.limit -> "Как вернуться к плану"
+        data.committed>=data.limit -> "Бюджет на период"
         else -> "Ещё можно потратить сегодня"
     },16,ink,true))
     if(data.limit==null) prompt.put(label("Задать лимит",14,blue),top=5)
@@ -88,7 +89,7 @@ internal fun MainActivity.forecastPanel(data:Forecast,steps:Boolean=resources.co
         amount.visibility=if(!privacy.hidden && value==null) View.GONE else View.VISIBLE
         detail.setTextColor(if(color==coral) coral else muted)
         detail.visibility=if(privacy.hidden) View.GONE else View.VISIBLE
-        detail.text=when {
+        val status=when {
             privacy.hidden -> ""
             data.committed>=data.limit -> data.limitFeedback(hidden=false,brief=true)
             data.balance.signum()<0 -> "Отрицательный баланс"
@@ -101,6 +102,8 @@ internal fun MainActivity.forecastPanel(data:Forecast,steps:Boolean=resources.co
             !data.enough && data.days>=3 -> "Прогноз по остатку · "+data.days.daysText()
             else -> "До "+data.end.paymentDate()+" · "+data.days.daysText()
         }
+        detail.text=if(!privacy.hidden && data.committed<data.limit && value!=null && warning==null && value.signum()>0)
+            "В лимите · $status" else status
     }
     render(initial)
     val pages=modes.map { mode ->

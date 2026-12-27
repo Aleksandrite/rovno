@@ -7,12 +7,67 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.method.DigitsKeyListener
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
 
 class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false) {
-    private val dialog = Dialog(host, android.R.style.Theme_Material_Dialog_NoActionBar)
+    private var closing=false
+    internal var onClosing:(()->Unit)?=null
+    private val dialog:Dialog = object:Dialog(host, android.R.style.Theme_Material_Dialog_NoActionBar) {
+        private var startX=0f
+        private var startY=0f
+        private var eligible=false
+        private var dragging=false
+
+        override fun cancel() {
+            if(fullPage) this@Sheet.close() else super.cancel()
+        }
+
+        override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+            if(!fullPage) return super.dispatchTouchEvent(event)
+            if(closing) return true
+            val dy=event.rawY-startY
+            when(event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX=event.rawX
+                    startY=event.rawY
+                    dragging=false
+                    val scroll=body.parent as? ScrollView
+                    val pos=IntArray(2)
+                    scroll?.getLocationOnScreen(pos)
+                    eligible=startY<pos[1] || scroll?.canScrollVertically(-1)==false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx=kotlin.math.abs(event.rawX-startX)
+                    if(!dragging && eligible) {
+                        if(dy < -8.dp || dx>12.dp && dx>dy) eligible=false
+                        else if(dy>12.dp && dy>dx) {
+                            dragging=true
+                            val cancelEvent=MotionEvent.obtain(event)
+                            cancelEvent.action=MotionEvent.ACTION_CANCEL
+                            super.dispatchTouchEvent(cancelEvent)
+                            cancelEvent.recycle()
+                            chrome.clearAnimation()
+                            chrome.animate().cancel()
+                        }
+                    }
+                    if(dragging) {
+                        chrome.translationY=dy.coerceAtLeast(0f)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> if(dragging) {
+                    dragging=false
+                    if(event.actionMasked==MotionEvent.ACTION_UP && dy>72.dp) this@Sheet.close()
+                    else chrome.animate().translationY(0f).setDuration(160L).start()
+                    return true
+                }
+            }
+            return super.dispatchTouchEvent(event)
+        }
+    }
     val heading = host.label(title, 21, ink, true)
     val body = host.column().apply {
         setPadding(20.dp, 10.dp, 20.dp, 24.dp)
@@ -21,7 +76,12 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     internal var privacyChanged:(()->Unit)?=null
     private val chrome=host.column()
     private var followBottom=false
-    internal fun scrollToLatest() { followBottom=true; body.requestLayout() }
+    private var smoothFollow=false
+    internal fun scrollToLatest(smooth:Boolean=false) {
+        followBottom=true
+        smoothFollow=smooth
+        body.requestLayout()
+    }
     internal val leading=FrameLayout(host)
     private var busy = false
     private var dismissed: (() -> Unit)? = null
@@ -50,7 +110,9 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
                 super.onLayout(changed,l,t,r,b)
                 if(followBottom) {
                     followBottom=false
-                    scrollTo(0,body.height)
+                    if(smoothFollow && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                        smoothScrollTo(0,body.height)
+                    } else scrollTo(0,body.height)
                 }
             }
         }.apply {
@@ -65,7 +127,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             dismissed?.invoke()
         }
         dialog.setContentView(chrome)
-        dialog.setCanceledOnTouchOutside(true)
+        dialog.setCanceledOnTouchOutside(!fullPage)
         dialog.window!!.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
@@ -113,9 +175,23 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         hidden = false
         dialog.dismiss()
     }
-    fun close() { if (!busy) dispose() }
+    fun close() {
+        if(busy || closing) return
+        if(!fullPage) { dispose(); return }
+        closing=true
+        onClosing?.invoke()
+        if(hidden || chrome.height==0 || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            dispose()
+            return
+        }
+        chrome.clearAnimation()
+        chrome.animate().cancel()
+        chrome.animate().translationY(chrome.height.toFloat()).setDuration(310L)
+            .setInterpolator(android.view.animation.PathInterpolator(.22f,.72f,.16f,1f))
+            .withEndAction { dispose() }.start()
+    }
     internal fun onDismiss(action: () -> Unit) { dismissed = action }
-    val showing get() = hidden || dialog.isShowing
+    val showing get() = !closing && (hidden || dialog.isShowing)
 
     fun text(message: String) = body.put(host.label(message, 15, muted).apply {
         setLineSpacing(3.dp.toFloat(), 1f)

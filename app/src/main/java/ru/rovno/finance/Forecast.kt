@@ -23,7 +23,8 @@ internal data class Forecast(
     val previousWeek:BigDecimal=BigDecimal.ZERO,
     val scheduled:BigDecimal=BigDecimal.ZERO, val bookedAhead:BigDecimal=BigDecimal.ZERO,
     val regularToday:BigDecimal=BigDecimal.ZERO,
-    val debts:List<Debt> = emptyList(), val reservedDebtIds:Set<Long> = emptySet()
+    val debts:List<Debt> = emptyList(), val reservedDebtIds:Set<Long> = emptySet(),
+    val plannedNext:BigDecimal?=null
 ) {
     val end:LocalDate=if(period.yearMode) today.withDayOfYear(today.lengthOfYear()) else period.month.atEndOfMonth()
     val days=ChronoUnit.DAYS.between(today,end).toInt()+1
@@ -125,7 +126,8 @@ internal fun Ledger.forecast(period:Period,report:Report,limit:BigDecimal?,today
 internal fun Context.forecastSettings(data:Forecast):Forecast {
     val key=data.period.budgetKey
     fun saved(suffix:String)=forecastPrefs.getString(key+suffix,null)?.let(::parseAmount) ?: BigDecimal.ZERO
-    return data.copy(savings=saved(".savings"),upcoming=saved(".upcoming"),cushion=saved(".cushion"),
+    return data.copy(plannedNext=forecastPrefs.getString(data.period.after(1).budgetKey,null)?.let(::parseAmount),
+        savings=saved(".savings"),upcoming=saved(".upcoming"),cushion=saved(".cushion"),
         reservedDebtIds=forecastPrefs.getStringSet(key+".debts",null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet())
 }
 

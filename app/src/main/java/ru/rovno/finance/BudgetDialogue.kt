@@ -12,7 +12,8 @@ internal enum class BudgetStep(val speaker:SpendingMode) {
     CUSHION(SpendingMode.SAVE), OFFERS(SpendingMode.BALANCED)
 }
 
-internal enum class AmountPrompt { NONE, CUSTOM, LESS }
+internal enum class AmountPrompt { NONE, CUSTOM }
+private fun readPrompt(name:String)=if(name=="LESS") AmountPrompt.CUSTOM else AmountPrompt.valueOf(name)
 internal data class BudgetAnswer(
     val step:BudgetStep, val amount:BigDecimal, val detailed:Boolean,
     val prompt:AmountPrompt, val next:BudgetStep
@@ -57,6 +58,9 @@ internal class BudgetDialogue(val source:Forecast) {
     var prompt=AmountPrompt.NONE
     var input=""
     var applied=false
+    var planPages=1
+    var previewPlan=false
+    var nextAmount=false
     private val key="chat."+source.period.budgetKey
     private val weekDelta=source.week.sumOf { it }-source.previousWeek
 
@@ -74,6 +78,9 @@ internal class BudgetDialogue(val source:Forecast) {
         prompt=AmountPrompt.NONE
         input=""
         applied=false
+        planPages=1
+        previewPlan=false
+        nextAmount=false
     }
 
     fun answer(amount:BigDecimal,planPurchase:Boolean=false) {
@@ -115,6 +122,7 @@ internal class BudgetDialogue(val source:Forecast) {
         val json=JSONObject().put("turns",turns).put("info",detailed).put("prompt",prompt.name).put("input",input)
         val selected=JSONObject()
         loanAnswers.forEach { (id,yes) -> selected.put(id.toString(),yes) }
+        json.put("planPages",planPages).put("previewPlan",previewPlan).put("nextAmount",nextAmount)
         json.put("loans",selected).put("applied",applied)
         context.forecastPrefs.edit().putString(key,json.toString()).apply()
     }
@@ -129,12 +137,15 @@ internal class BudgetDialogue(val source:Forecast) {
                 val next=BudgetStep.valueOf(a.getString("next"))
                 require(step.name==a.getString("step") && next.ordinal>step.ordinal)
                 answers.add(BudgetAnswer(step,a.getString("amount").toBigDecimal(),a.getBoolean("info"),
-                    AmountPrompt.valueOf(a.getString("prompt")),next))
+                    readPrompt(a.getString("prompt")),next))
             }
             detailed=json.getBoolean("info")
-            prompt=AmountPrompt.valueOf(json.getString("prompt"))
+            prompt=readPrompt(json.getString("prompt"))
             input=json.getString("input")
             applied=json.optBoolean("applied",source.limit!=null && step==BudgetStep.OFFERS)
+            planPages=json.optInt("planPages",1).coerceIn(1,256)
+            previewPlan=json.optBoolean("previewPlan",false)
+            nextAmount=json.optBoolean("nextAmount",false)
             val selected=json.optJSONObject("loans")
             for(loan in loans) {
                 val id=loan.first.id
@@ -165,10 +176,14 @@ internal class BudgetDialogue(val source:Forecast) {
                     val average=source.history.sumOf { it }.divide(source.history.size.toBigDecimal(),2,RoundingMode.HALF_UP)
                     "В прошлые месяцы вы тратили в среднем ${money(average)} в день."
                 } else "Истории трат пока мало. Начнём с баланса."
+                val fallback=if(!source.enough && source.days>0 && source.balance.signum()>0) {
+                    val daily=source.balance.divide(source.days.toBigDecimal(),2,RoundingMode.DOWN)
+                    " Если разделить остаток на дни до $until, получится ${money(daily)} в день до вычета резервов."
+                } else ""
                 val bills=if(source.scheduled.signum()>0)
                     "\nНа регулярные платежи до $until оставим ${money(source.scheduled)}." else ""
-                if(proposedLimit.signum()==0) "$intro$bills Какой лимит установим на $periodName?"
-                else "$intro$bills\nБаланс плюс уже потраченное — ${money(proposedLimit)}. Берём эту сумму за лимит на $periodName?"
+                if(proposedLimit.signum()==0) "$intro$fallback$bills Какой лимит установим на $periodName?"
+                else "$intro$fallback$bills\nБаланс плюс уже потраченное — ${money(proposedLimit)}. Берём эту сумму за лимит на $periodName?"
             }
             BudgetStep.SAVINGS -> when {
                 data.limit!=null && data.committed>=data.limit -> data.limitFeedback(hidden)
@@ -176,7 +191,7 @@ internal class BudgetDialogue(val source:Forecast) {
                 available.signum()==0 && data.scheduled.signum()>0 -> "На регулярные платежи до $until потребуется ${money(data.scheduled)}. После них свободных средств не останется. Предлагаю пока не откладывать."
                 available.signum()==0 -> "Свободного остатка нет. Вы можете изменить лимит или продолжить без накоплений."
                 detail -> "Резерв $recommended — это примерно пятая часть остатка лимита. Он страхует от перерасхода в конце $endPeriod. Если отложить меньше, дневная норма вырастет, но запас на конец $endPeriod станет тоньше."
-                else -> "В пределах установленного лимита на текущую дату осталось ${money(available)}. Срок — до $until включительно. Рекомендую отложить $recommended: это сохранит резерв и не урежет текущие траты. Какую сумму фиксируем?"
+                else -> "Вы в лимите. В пределах установленного лимита на текущую дату осталось ${money(available)}. Срок — до $until включительно. Рекомендую отложить $recommended: это сохранит резерв и не урежет текущие траты. Какую сумму фиксируем?"
             }
             BudgetStep.PURCHASE -> if(detail) {
                 val intro=if(!hidden && weekDelta.signum()<0) "Часть экономии можно оставить на покупку" else "Например, на телефон или поездку"
@@ -203,29 +218,3 @@ internal class BudgetDialogue(val source:Forecast) {
 }
 
 internal fun BigDecimal.chatRubles()=rubles().replace(' ','\u00a0')
-
-// Describe a goal for the next period without applying a new limit automatically.
-internal fun Forecast.limitFeedback(hidden:Boolean,brief:Boolean=false):String {
-    val target=requireNotNull(limit)
-    val excess=committed-target
-    val next=if(period.yearMode) "в следующем году" else "в следующем месяце"
-    val periodPair=if(period.yearMode) "два года" else "два месяца"
-    val periodName=if(period.yearMode) "год" else "месяц"
-    if(hidden) return "Лимит уже исчерпан. Вы можете сохранить его как ориентир или изменить сумму."
-    val costs=bookedAhead+scheduled+debtReserve
-    val context=when {
-        costs.signum()==0 -> "Вы уже потратили ${spent.chatRubles()}."
-        brief -> "С учётом платежей выйдет ${committed.chatRubles()}."
-        else -> "С учётом платежей и резервов на ${costs.chatRubles()} расходы за $periodName составят ${committed.chatRubles()}."
-    }
-    if(excess.signum()==0) return "$context Это ровно ваш лимит. Чтобы удержать средний расход, $next можно оставить ту же сумму."
-    val difference=if(costs.signum()>0) "Это на ${excess.chatRubles()} больше лимита."
-        else "Мы вышли за лимит на ${excess.chatRubles()}."
-    val suggested=target-excess
-    val advice=when {
-        suggested.signum()<=0 -> "Лучше возвращаться к цели постепенно. Можно распределить перерасход на несколько периодов."
-        brief -> "Ориентир $next — ${suggested.chatRubles()}."
-        else -> "Чтобы за $periodPair в среднем выйти на ${target.chatRubles()} в $periodName, попробуйте $next уложиться в ${suggested.chatRubles()}."
-    }
-    return if(brief && costs.signum()==0) "$difference $advice" else "$context $difference $advice"
-}
