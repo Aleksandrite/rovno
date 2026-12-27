@@ -52,19 +52,24 @@ class ScreensTest {
                 waitForReply()
             }
             assertNull(dialogRoot.find("Отправить · Своя сумма"))
-            val start=android.os.SystemClock.uptimeMillis()
-            var typing=false
-            for(frame in 1..32) {
-                ui.idleFor(Duration.ofMillis(40))
-                if(dialogRoot.find("Отправить · Своя сумма")!=null) fail("Early controls at frame $frame, t=${android.os.SystemClock.uptimeMillis()-start}: "+dialogRoot.all().filterIsInstance<TextView>().joinToString { it.text })
-                if(dialogRoot.find("Балансирующий печатает")!=null) {
-                    typing=true
-                    break
+            // Robolectric can advance past the entire typing pause during the opening animation.
+            // Observe the actual child order instead of sampling one instant on its virtual clock.
+            val body=host.access.sheets.last().body
+            val events=mutableListOf<String>()
+            body.setOnHierarchyChangeListener(object:ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent:View,child:View) {
+                    when(child.contentDescription?.toString()) {
+                        "Балансирующий печатает" -> events.add("typing")
+                        "Отправить · Своя сумма" -> events.add("controls")
+                    }
                 }
-            }
-            assertTrue("Missing indicator: "+dialogRoot.all().filterIsInstance<TextView>().joinToString { it.text },typing)
-            assertNull(dialogRoot.find("Отправить · Своя сумма"))
+                override fun onChildViewRemoved(parent:View,child:View) {
+                    if(child.contentDescription=="Балансирующий печатает") events.add("done")
+                }
+            })
             waitForReply()
+            body.setOnHierarchyChangeListener(null)
+            assertEquals(listOf("typing","done","controls"),events)
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("4\u00a0343.85\u00a0₽") })
             capture(dialogRoot,"budget-narrow",320,760)
             send("Лимит — 89 260.9 ₽")
