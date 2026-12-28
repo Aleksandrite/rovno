@@ -3,8 +3,9 @@ package ru.rovno.finance
 import android.graphics.*
 import kotlin.math.*
 
-internal val ocean = 0xff10263e.toInt()
-internal val land = 0xff202c3e.toInt()
+private fun mapTone(dark:Long,light:Long)=(if(darkTheme) dark else light).toInt()
+internal val ocean get() = mapTone(0xff10263e,0xffb2d8fa)
+internal val land get() = mapTone(0xff202c3e,0xfff1f3f6)
 
 internal data class MapCamera(val center: World, val zoom: Double, val width: Int, val height: Int, val dp: Float) {
     val size = 256.0 * dp * 2.0.pow(zoom)
@@ -90,31 +91,31 @@ internal class MapPainter(private val camera: MapCamera, private val tiles: List
             paint.style = if (form.area) Paint.Style.FILL else Paint.Style.STROKE
             paint.strokeWidth = dp
             paint.color = when (form.layer) {
-                "park","landcover" -> if (kind == "grass") 0xff233e40.toInt() else 0xff1e3e3d.toInt()
+                "park","landcover" -> if (kind == "grass") mapTone(0xff233e40,0xffd6efd8) else mapTone(0xff1e3e3d,0xffc9e9cf)
                 "landuse" -> when (kind) {
-                    "forest","grass","pitch","cemetery","meadow","playground" -> 0xff223f3f.toInt()
-                    "residential" -> 0xff253246.toInt()
-                    "hospital","commercial","retail" -> 0xff323344.toInt()
-                    else -> 0xff283246.toInt()
+                    "forest","grass","pitch","cemetery","meadow","playground" -> mapTone(0xff223f3f,0xffcdeadd)
+                    "residential" -> mapTone(0xff253246,0xffe8ebf0)
+                    "hospital","commercial","retail" -> mapTone(0xff323344,0xfff5e6e5)
+                    else -> mapTone(0xff283246,0xffececf1)
                 }
                 "water" -> ocean
                 "waterway" -> { paint.strokeWidth = roads; ocean }
-                "boundary" -> if (z < 10) 0xff47566e.toInt() else continue
-                "building" -> if (z >= 15) 0xff38465b.toInt() else continue
+                "boundary" -> if (z < 10) mapTone(0xff47566e,0xffb4bcc9) else continue
+                "building" -> if (z >= 15) mapTone(0xff38465b,0xffd3d9e2) else continue
                 "transportation" -> when (kind) {
                     "motorway","trunk","primary","secondary" -> {
                         paint.strokeWidth = 4.5f*roads
-                        0xff736653.toInt()
+                        mapTone(0xff736653,0xfff6cd85)
                     }
                     "tertiary","minor","street","residential" -> {
                         paint.strokeWidth = (if (kind == "tertiary") 3.8f else 2.8f)*roads
-                        0xff506079.toInt()
+                        mapTone(0xff506079,0xffffffff)
                     }
-                    "rail","transit" -> { paint.strokeWidth = dp*1.6f; 0xff5b5265.toInt() }
+                    "rail","transit" -> { paint.strokeWidth = dp*1.6f; mapTone(0xff5b5265,0xffbcb4c6) }
                     "service","path","track","pedestrian" -> {
                         if (z < 14) continue
                         paint.strokeWidth = if (kind == "service") 1.15f*roads else dp
-                        0xff3d4d62.toInt()
+                        mapTone(0xff3d4d62,0xffffffff)
                     }
                     else -> continue
                 }
@@ -140,19 +141,19 @@ internal class MapPainter(private val camera: MapCamera, private val tiles: List
                 "place" -> {
                     if (z > 15 || (z > 12 && kind == "city")) continue
                     val major = kind == "city" || kind == "country"
-                    Text(name,x,y,0f,if (major) 15 else 12,0xffd0dbf0.toInt(),if (major) 0 else 2)
+                    Text(name,x,y,0f,if (major) 15 else 12,mapTone(0xffd0dbf0,0xff233450),if (major) 0 else 2)
                 }
                 "road" -> {
                     if (z < 12.5 || kind == "path" || kind == "service") continue
                     val road = name.replace("улица","ул.").replace("проспект","пр-т")
-                    Text(road,x,y,label.degrees,if (z<16) 10 else 12,0xffbfcee5.toInt(),1)
+                    Text(road,x,y,label.degrees,if (z<16) 10 else 12,mapTone(0xffbfcee5,0xff3f5069),1)
                 }
                 "housenumber" -> if (z >= 17.4)
-                    Text(name,x,y,0f,10,0xff97a8c0.toInt(),5) else continue
+                    Text(name,x,y,0f,10,mapTone(0xff97a8c0,0xff54687e),5) else continue
                 "poi" -> {
                     if (z < 16 || (z < 18 && kind !in localShops) || name.length > 33) continue
                     // Keep the text above a pin placed on the actual POI.
-                    Text(name,x,y-17*dp,0f,11,0xff9fcec6.toInt(),if (kind in localShops) 2 else 4)
+                    Text(name,x,y-17*dp,0f,11,mapTone(0xff9fcec6,0xff226055),if (kind in localShops) 2 else 4)
                 }
                 else -> continue
             }

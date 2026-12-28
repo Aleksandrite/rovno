@@ -3,3 +3,5 @@
 -keep class com.googlecode.leptonica.android.** { *; }
 -keep class zxingcpp.** { *; }
 -keep class ai.onnxruntime.** { *; }
+# Keep all checked methods, including developer alternatives not bound to a mode yet.
+-keep class ru.rovno.limits.LimitMethodsKt { *; }

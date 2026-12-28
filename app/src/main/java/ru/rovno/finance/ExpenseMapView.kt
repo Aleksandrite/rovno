@@ -215,7 +215,7 @@ internal class ExpenseMapView(
             val radius = (points.first().location.accuracyMeters * camera.size /
                 (40_000_000 * cos(Math.toRadians(center.lat)))).toFloat().coerceIn(3*dp,width.toFloat())
             canvas.drawCircle(camera.x(raw),camera.y(raw),radius,inkPen)
-            inkPen.color = 0xff0f1929.toInt()
+            inkPen.color = surface
             canvas.drawCircle(x,y,10*dp,inkPen)
             inkPen.color = green
             canvas.drawCircle(x,y,8*dp,inkPen)
@@ -234,7 +234,7 @@ internal class ExpenseMapView(
         val category=categories.getValue(expense.categoryId)
         val amount=target.sum.rubles()
         inkPen.textSize=13*dp
-        inkPen.color=if (multi) green else 0xffbdd6ff.toInt()
+        inkPen.color=if (multi) green else if(darkTheme) 0xffbdd6ff.toInt() else blue
         val w = min(136*dp,inkPen.measureText(amount)+42*dp)
         val left = (x-w/2).coerceIn(1f, max(1f,width-w-1))
         val top = if (y>48*dp) y-46*dp else y+10*dp
@@ -244,7 +244,7 @@ internal class ExpenseMapView(
         canvas.drawLine(x,y,badge.centerX(),badge.centerY(),inkPen)
         canvas.drawCircle(x,y,5*dp,inkPen)
         val color=inkPen.color
-        inkPen.color=0xff101928.toInt()
+        inkPen.color=surface
         canvas.drawCircle(x,y,2*dp,inkPen)
         canvas.drawRoundRect(badge,17*dp,17*dp,inkPen)
         inkPen.style=Paint.Style.STROKE

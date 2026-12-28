@@ -187,7 +187,7 @@ private fun MainActivity.populateBreakdown(box: android.widget.LinearLayout, rep
         val slices = items.mapIndexed { i, cat ->
             // Floating point is restricted to the geometry of the chart.
             val share = report.amounts.getValue(cat.id).divide(total, MathContext.DECIMAL64)
-            val color = if (bankTheme && kind == Kind.INCOME && i < 3)
+            val color = if (kind == Kind.INCOME && i < 3)
                 intArrayOf(0xff51c5dd.toInt(), 0xff57d6ba.toInt(), 0xff8be4d1.toInt())[i]
             else palette[i % palette.size]
             Slice(color, share.toFloat(), cat.icon)
@@ -201,19 +201,12 @@ private fun MainActivity.populateBreakdown(box: android.widget.LinearLayout, rep
         chart.addView(center, FrameLayout.LayoutParams(110.dp, wrap, Gravity.CENTER))
         for ((i, cat) in items.withIndex()) {
             val value = report.amounts.getValue(cat.id)
-            if (!bankTheme) box.divider(if (i == 0) 20 else 0)
             val item = box.put(row().apply {
-                if (bankTheme) {
-                    background = shape(tint(slices[i].color, 26), 24)
-                    setPadding(6.dp, 6.dp, 14.dp, 6.dp)
-                } else pad(2, 14)
+                background = shape(tint(slices[i].color, 26), 24)
+                setPadding(6.dp, 6.dp, 14.dp, 6.dp)
                 tap { go(Page.HISTORY, cat) }
-            }, top = if (bankTheme) 8 else 0)
-            if (bankTheme) item.put(categoryBadge(slices[i]), 32.dp, 32.dp)
-            else {
-                item.put(View(this).apply { background = shape(slices[i].color, 6) }, 10.dp, 10.dp)
-                item.put(label(cat.icon, 20), wrap, left = 10)
-            }
+            }, top = 8)
+            item.put(categoryBadge(slices[i]), 32.dp, 32.dp)
             val suffix = if (cat.archived) " · архив" else ""
             item.put(label(cat.name + suffix, 15, ink, true), 0, wrap, 1.15f, left = 8)
             item.put(figure(amountText(value), 15, kind.color, Gravity.END), 0, wrap, 1f, left = 5)

@@ -7,8 +7,8 @@ import android.view.*
 import android.widget.*
 import java.time.LocalDate
 
-internal val noticeTint get() = if(bankTheme) surface else 0xff212a39.toInt()
-internal val noticeBackground get() = if(bankTheme) 0xff121212.toInt() else 0xff101929.toInt()
+internal val noticeTint get() = surface
+internal val noticeBackground get() = backdrop
 internal const val NOTICE_HEIGHT_DP = 48
 
 internal data class Notice(val id:String,val title:String,val detail:String,val debt:Debt?=null,val rule:Schedule?=null)
@@ -25,16 +25,17 @@ internal fun MainActivity.notices(all: List<Debt>, rules:List<Schedule>): List<N
         add(Notice("schedule-${rule.id}-${rule.due}-$today",rule.fullTitle,
             rule.reminder(today)+" · "+amountText(rule.amount).replace(' ','\u00a0'),rule=rule))
     }
-    for(d in all) {
+    for(group in all.filterNot { it.closed }.groupDebts()) {
+        val d=group.lead
         val due = d.due ?: continue
-        if(d.closed || due>today.plusDays(1)) continue
+        if(due>today.plusDays(1)) continue
         val whenDue = when(due) {
             today -> "Сегодня"
             today.plusDays(1) -> "Завтра"
             else -> "Просрочено · "+due.format(dateFormat)
         }
-        add(Notice("debt-${d.first.id}-$due-$today-${d.paid}", if(d.borrowed) "Вернуть долг" else "Забрать долг",
-            "$whenDue · ${d.person} · ${amountText(d.remaining).replace(' ', '\u00a0')}",d))
+        add(Notice("debt-${group.ids.joinToString()}-$due-$today-${group.paid}", if(d.borrowed) "Вернуть долг" else "Забрать долг",
+            "$whenDue · ${group.person} · ${amountText(group.remaining).replace(' ', '\u00a0')}",d))
     }
 }
 private fun MainActivity.unread(items:List<Notice>) = items.count {
@@ -58,7 +59,7 @@ private fun MainActivity.noticeStrip(n:Int) = row().apply {
         cornerRadii = floatArrayOf(0f,0f,0f,0f,26.dp.toFloat(),26.dp.toFloat(),26.dp.toFloat(),26.dp.toFloat())
     },0,-1.dp,0,0)
     gravity = Gravity.CENTER
-    val color=if(n>0 || !bankTheme) ink else muted
+    val color=if(n>0) ink else muted
     put(icon(R.drawable.ic_bell,color,21),21.dp,21.dp)
     put(label(caption,15,color,true),wrap,left=10)
     if(n>0) put(View(context).apply { background=shape(0xffff4141.toInt(),5) },7.dp,7.dp,left=10)
@@ -104,12 +105,75 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
         })
     }
 
+    private fun detach() {
+        strip.alpha=1f
+        host.content.removeView(layer)
+        layer=null
+        host.content.getChildAt(0).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
     private fun attach() {
-        val frame=FrameLayout(host)
+        val scroll=ScrollView(host).apply { addView(host.noticeCards(items),fill,wrap) }
+        val home=host.content.getChildAt(0)
+        val shade=android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK)
+        var down=0f
+        var leaving=false
+        fun shift(y:Float) {
+            down=y.coerceIn(0f,height.toFloat())
+            layer?.translationY=down-(1f-fraction)*travel
+            shade.setBounds(0,home.scrollY,home.width,home.scrollY+home.height)
+            shade.alpha=(153*(1f-down/height)).toInt()
+        }
+        fun finish(close:Boolean,speed:Float=0f) {
+            stop()
+            leaving=close
+            motion=pullAnimation(down,if(close) height.toFloat() else 0f,::shift).apply {
+                if(close) followRelease(height-down,speed)
+                addListener(object:AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation:Animator) {
+                        motion=null
+                        home.overlay.remove(shade)
+                        if(host.noticeDrawer!==this@NoticeDrawer) return
+                        if(close) {
+                            host.noticesOpen=false
+                            host.syncStatusBar()
+                            fraction=0f
+                            detach()
+                        } else if(fraction<1f) settle(true)
+                    }
+                })
+            }
+            motion?.start()
+        }
+        val frame=object:FrameLayout(host) {
+            private var lowerHandle=false
+            private val pull=SheetPull(this,scroll,{
+                stop()
+                pulled=null
+                home.overlay.add(shade)
+                down
+            },::shift,::finish)
+            override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+                if(leaving) return true
+                // The original lower handle still supports swiping the curtain up.
+                if(event.actionMasked==MotionEvent.ACTION_DOWN) lowerHandle=event.y>=footer.top
+                if(lowerHandle) return super.dispatchTouchEvent(event)
+                return pull.dispatch(event) { super.dispatchTouchEvent(it) }
+            }
+            override fun onDetachedFromWindow() {
+                home.overlay.remove(shade)
+                super.onDetachedFromWindow()
+            }
+        }
         layer=frame
         body=FrameLayout(host).apply {
             setBackgroundColor(noticeBackground)
-            addView(ScrollView(host).apply { addView(host.noticeCards(items),fill,wrap) },fill,fill)
+            val stack=host.column()
+            stack.put(host.label("Уведомления",25,ink,true).apply { pad(16,4) },top=24)
+            stack.put(scroll,fill,0,1f)
+            addView(stack,fill,fill)
+            addView(View(host).apply { background=shape(0x557c8baa,4) },
+                FrameLayout.LayoutParams(38.dp,4.dp,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin=10.dp })
             if(items.isEmpty()) addView(host.label("Здесь пока ничего нет",18,muted,false,Gravity.CENTER),
                 FrameLayout.LayoutParams(fill,wrap,Gravity.CENTER))
         }
@@ -120,11 +184,15 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
                 intArrayOf(noticeBackground and 0xffffff,noticeBackground,noticeBackground))
             val close=host.row().apply {
                 gravity=Gravity.CENTER
-                background=shape(if(bankTheme) 0xff303033.toInt() else field,26,stroke)
+                background=shape(field,26,stroke)
                 pad(20,12)
                 put(host.icon(R.drawable.ic_close,ink,21),21.dp,21.dp)
                 put(host.label("Закрыть",16,ink,true),wrap,left=9)
                 bind(true)
+                setOnClickListener {
+                    home.overlay.add(shade)
+                    finish(true)
+                }
             }
             addView(close,FrameLayout.LayoutParams(wrap,48.dp,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin=14.dp
@@ -137,7 +205,7 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
         host.content.addView(frame,fill,fill)
         strip.alpha=0f
         frame.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->
-            if(layer===frame) display(pulled?.div(travel) ?: fraction)
+            if(layer===frame && down==0f) display(pulled?.div(travel) ?: fraction)
         }
     }
 
@@ -187,10 +255,7 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
                             strip.addView(child)
                         }
                     } else {
-                        strip.alpha=1f
-                        host.content.removeView(layer)
-                        layer=null
-                        host.content.getChildAt(0).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        detach()
                     }
                 }
             })
@@ -200,8 +265,7 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
 }
 
 private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
-    setPadding(16.dp,18.dp,16.dp,106.dp)
-    put(label("Уведомления",25,ink,true))
+    setPadding(16.dp,4.dp,16.dp,106.dp)
     for((title,group) in listOf("Важное" to items.filter { it.debt?.due?.isAfter(LocalDate.now())!=true },
         "Завтра" to items.filter { it.debt?.due?.isAfter(LocalDate.now())==true })) {
         if(group.isEmpty()) continue
@@ -219,8 +283,8 @@ private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
                         go(Page.SETTINGS)
                     } else {
                         go(Page.DEBTS)
-                        query({ debts(d.first.id).firstOrNull() }) { current ->
-                            if(current!=null && !current.closed && page==Page.DEBTS) debtDetails(current)
+                        query({ debts().filterNot { it.closed }.groupDebts().find { d.first.id in it.ids } }) { current ->
+                            if(current!=null && page==Page.DEBTS) debtDetails(current)
                         }
                     }
                 }

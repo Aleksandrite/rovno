@@ -20,8 +20,8 @@ internal class SwipeRow(context: Context) : FrameLayout(context) {
     private var deleteEntry: () -> Unit = {}
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val underlay = shape(0, 18)
-    private val pencil = context.icon(R.drawable.ic_edit, ink, 28, description = "Изменить операцию")
-    private val bin = context.icon(R.drawable.ic_delete, ink, 28, description = "Удалить операцию")
+    private val pencil = context.icon(R.drawable.ic_edit, android.graphics.Color.WHITE, 28, description = "Изменить операцию")
+    private val bin = context.icon(R.drawable.ic_delete, android.graphics.Color.WHITE, 28, description = "Удалить операцию")
     private var startX = 0f
     private var startY = 0f
     var readOnly = false
@@ -42,8 +42,8 @@ internal class SwipeRow(context: Context) : FrameLayout(context) {
         }
         addView(card, fill, wrap)
         card.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_activated), shape(0xff263b5c.toInt(), 18, blue))
-            addState(intArrayOf(), if (bankTheme) shape(0xff121212.toInt(), 18) else shape(surface, 18, stroke))
+            addState(intArrayOf(android.R.attr.state_activated), shape(if(darkTheme) 0xff263b5c.toInt() else 0xffe1eeff.toInt(), 18, blue))
+            addState(intArrayOf(), shape(backdrop, 18))
         }
     }
 

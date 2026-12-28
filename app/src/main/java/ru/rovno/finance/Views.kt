@@ -19,20 +19,21 @@ const val fill = ViewGroup.LayoutParams.MATCH_PARENT
 const val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 // The app has a single activity. Read the persisted appearance before inflating any views.
 internal object Appearance {
-    var bank = false
+    var dark = true
     var apple = false
 }
-internal val bankTheme get() = Appearance.bank
-val ink get() = if (bankTheme) 0xfff6f7f8.toInt() else 0xfff4f7ff.toInt()
-val muted get() = if (bankTheme) 0xffa0a4ad.toInt() else 0xff9caac2.toInt()
-val blue get() = if (bankTheme) 0xff619eff.toInt() else 0xff8eb8ff.toInt()
-val green get() = if (bankTheme) 0xff19d65d.toInt() else 0xff5ce4b5.toInt()
-val coral get() = if (bankTheme) 0xffff8571.toInt() else 0xffff9586.toInt()
-val surface get() = if (bankTheme) 0xff1d1d1f.toInt() else 0xff191f2c.toInt()
-val field get() = if (bankTheme) 0xff333336.toInt() else 0xff242e40.toInt()
-val stroke get() = if (bankTheme) 0x0dffffff else 0x18c8d6fe
-val accent get() = if (bankTheme) 0xff236bce.toInt() else 0xff386ad7.toInt()
-val Kind.color get() = if(isTransfer) blue else if (this == Kind.INCOME) green else if (bankTheme) ink else coral
+internal val darkTheme get() = Appearance.dark
+internal val backdrop get() = if (darkTheme) 0xff121212.toInt() else 0xfff2f3f6.toInt()
+val ink get() = if (darkTheme) 0xfff6f7f8.toInt() else 0xff191b21.toInt()
+val muted get() = if (darkTheme) 0xffa0a4ad.toInt() else 0xff626873.toInt()
+val blue get() = if (darkTheme) 0xff619eff.toInt() else 0xff175fbe.toInt()
+val green get() = if (darkTheme) 0xff19d65d.toInt() else 0xff00783d.toInt()
+val coral get() = if (darkTheme) 0xffff8571.toInt() else 0xffbc372c.toInt()
+val surface get() = if (darkTheme) 0xff1d1d1f.toInt() else Color.WHITE
+val field get() = if (darkTheme) 0xff333336.toInt() else 0xffeff1f5.toInt()
+val stroke get() = if (darkTheme) 0x0dffffff else 0x17102036
+val accent get() = if (darkTheme) 0xff236bce.toInt() else 0xff155fc3.toInt()
+val Kind.color get() = if(isTransfer) blue else if (this == Kind.INCOME) green else ink
 
 fun tint(color: Int, alpha: Int) = (color and 0xffffff) or (alpha shl 24)
 fun shape(color: Int, radius: Int = 18, border: Int = 0) = GradientDrawable().apply {
@@ -107,6 +108,8 @@ class Figure @JvmOverloads constructor(context: Context, sp: Int = 15) : TextVie
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        // Shrinking a long figure must not change row height when it is masked.
+        if (minimumHeight==0) minimumHeight=lineHeight
         if (width > 0 && text.isNotEmpty() && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
             val full = paint.measureText(text.toString()) * largest / paint.textSize
             val minSize = if (maxLines == 1) 1f else smallest
@@ -149,14 +152,14 @@ fun Context.button(title: String, primary: Boolean = false, danger: Boolean = fa
     }
 
 fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) = row().apply {
-    background = if (bankTheme) shape(0xff29292b.toInt(), 30) else shape(0x66070b14, 14, stroke)
+    background = shape(if(darkTheme) 0xff29292b.toInt() else 0xffe6e8ed.toInt(), 30)
     pad(4)
     fun select(i: Int) {
         for (j in 0 until childCount) {
             val child = getChildAt(j) as TextView
             child.isSelected = i == j
             child.setTextColor(if (i == j) ink else muted)
-            child.background = if (i != j) null else if (bankTheme) shape(0xff505052.toInt(), 26) else shape(0xff344762.toInt(), 11, 0x1af7fbff)
+            child.background = if (i != j) null else shape(if(darkTheme) 0xff505052.toInt() else surface, 26)
             child.pad(2, 6)
         }
     }
@@ -176,11 +179,8 @@ fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) 
 
 fun Context.panel() = column().apply { background = shape(surface, 22, stroke) }
 
-private val bankColors = intArrayOf(0xff51c5dd.toInt(), 0xffff9879.toInt(), 0xff67d497.toInt(),
+val palette = intArrayOf(0xff51c5dd.toInt(), 0xffff9879.toInt(), 0xff67d497.toInt(),
     0xffffb41f.toInt(), 0xffff902c.toInt(), 0xffb6cfdc.toInt(), 0xff9591ec.toInt(), 0xff60daca.toInt())
-val palette get() = if (bankTheme) bankColors else originalColors
-private val originalColors = intArrayOf(0xffc099ff.toInt(), 0xff60d5ab.toInt(), 0xffffab6b.toInt(),
-    0xffffce64.toInt(), 0xff83bcff.toInt(), 0xffff8796.toInt(), 0xff96a1ff.toInt(), 0xff6ed9e4.toInt())
 val Category.hue get() = palette[((id - 1).coerceAtLeast(0) % palette.size).toInt()]
 
 fun Context.emoji(category: Category, diameter: Int = 50) =
@@ -188,24 +188,21 @@ fun Context.emoji(category: Category, diameter: Int = 50) =
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-enum class BalanceStyle { BLUE, BLACK, SILVER }
-class BalancePanel @JvmOverloads constructor(context: Context, val style: BalanceStyle = BalanceStyle.BLUE) : LinearLayout(context) {
+enum class BalanceStyle { BLACK, SILVER, GRAPHITE }
+class BalancePanel @JvmOverloads constructor(context: Context, val style: BalanceStyle = BalanceStyle.GRAPHITE) : LinearLayout(context) {
     private val lines = Path()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = resources.displayMetrics.density * 0.85f
-        color = 0x387cddff
-    }
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeWidth=1.dp.toFloat(); color=if(darkTheme) 0x22ffffff else stroke }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     init {
         orientation = VERTICAL
         val colors = when (style) {
             BalanceStyle.BLACK -> intArrayOf(0xff242424.toInt(), 0xff393939.toInt(), 0xff2b2b2b.toInt())
             BalanceStyle.SILVER -> intArrayOf(0xff808ca6.toInt(), 0xff505f71.toInt(), 0xff728595.toInt())
-            BalanceStyle.BLUE -> if (bankTheme) intArrayOf(0xff303033.toInt(), surface) else intArrayOf(0xff325fbe.toInt(), 0xff284f9b.toInt(), 0xff19396f.toInt())
+            BalanceStyle.GRAPHITE -> if(!darkTheme) intArrayOf(surface,field) else intArrayOf(0xff252527.toInt(), 0xff343436.toInt())
         }
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
             cornerRadius = 24.dp.toFloat()
-            if (this@BalancePanel.style != BalanceStyle.BLUE) setStroke(1.dp, 0x28ffffff)
+            if (this@BalancePanel.style == BalanceStyle.BLACK || this@BalancePanel.style == BalanceStyle.SILVER) setStroke(1.dp, 0x28ffffff)
         }
         clipToOutline = true
         setWillNotDraw(false)
@@ -214,7 +211,19 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         lines.reset()
-        if (style == BalanceStyle.SILVER || (bankTheme && style == BalanceStyle.BLUE)) return
+        if (style == BalanceStyle.SILVER || w==0 || h==0) return
+        if (style == BalanceStyle.GRAPHITE) {
+            paint.style = Paint.Style.FILL
+            // The diagonal meets the top at 71.5% and the bottom at 33% of the width.
+            val slope=.385f*w/h
+            val span=1.385f*w/(1f+slope*slope)
+            val split=.715f/1.385f
+            paint.shader = LinearGradient(0f,0f,span,span*slope,
+                if(!darkTheme) intArrayOf(surface,0xfff6f8fc.toInt(),0xffe8edf5.toInt(),0xfff3f6fb.toInt())
+                else intArrayOf(0xff262627.toInt(),0xff363637.toInt(),0xff252526.toInt(),0xff343435.toInt()),
+                floatArrayOf(0f,split,split+.002f,1f),Shader.TileMode.CLAMP)
+            return
+        }
         if (style == BalanceStyle.BLACK) {
             paint.style = Paint.Style.FILL
             paint.shader = LinearGradient(0f, 0f, w * .5f, h * .15f,
@@ -229,17 +238,15 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
             lines.close()
             return
         }
-        for (i in 0..15) {
-            val t = i / 15f
-            lines.moveTo(w * (0.32f + t * 0.22f), -h * 0.08f)
-            lines.cubicTo(w * 0.74f, h * (0.04f + t * 0.5f),
-                w * (0.78f - t * 0.11f), h * (0.55f - t * 0.6f), w * 1.05f, h * (0.64f - t * 0.54f))
-        }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawPath(lines, paint)
+        if(style==BalanceStyle.GRAPHITE) {
+            canvas.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),24.dp.toFloat(),24.dp.toFloat(),paint)
+            val edge=1.dp/2f
+            canvas.drawRoundRect(edge,edge,width-edge,height-edge,24.dp.toFloat(),24.dp.toFloat(),outlinePaint)
+        } else canvas.drawPath(lines, paint)
     }
 }
 
@@ -263,7 +270,7 @@ internal class PlanRing(value: java.math.BigDecimal, plan: java.math.BigDecimal,
         rect.inset(width / 2, width / 2)
     }
     override fun draw(canvas: Canvas) {
-        brush.color = if (bankTheme) 0xff404043.toInt() else 0xff354053.toInt()
+        brush.color = if (darkTheme) 0xff404043.toInt() else 0xffdfe3e9.toInt()
         canvas.drawOval(rect, brush)
         if(laps>1f) {
             canvas.progressLaps(rect,brush,laps,progress,0xfff34148.toInt(),0xffa00e28.toInt())

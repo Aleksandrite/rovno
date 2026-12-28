@@ -1,5 +1,8 @@
 package ru.rovno.finance
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
@@ -18,16 +21,17 @@ import kotlin.math.roundToInt
 internal class TileAction(val text:String,val icon:Int,val danger:Boolean=false,val run:()->Unit)
 
 // The strip and the expanded grid share one order but have separate instances of each view.
-internal class TileGroup(private val host:MainActivity,private val section:TileSection,initial:List<TileName>) {
+internal class TileGroup(private val host:MainActivity,private val section:TileSection?,initial:List<TileName>,
+                         private val saveCards:((List<Long>)->Unit)?=null) {
     var items=initial
         private set
     private val layouts=mutableMapOf<Boolean,MutableMap<Long,View>>()
     private var saving=false
 
-    fun bind(view:View,id:Long,grid:Boolean=false,actions:()->List<TileAction>) {
+    fun bind(view:View,id:Long,grid:Boolean=false,handle:View=view,actions:()->List<TileAction>) {
         val members=layouts.getOrPut(grid) { mutableMapOf() }
         members[id]=view
-        if(items.size>1) view.accessibilityDelegate=object:View.AccessibilityDelegate() {
+        if(items.size>1 && handle===view) view.accessibilityDelegate=object:View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host:View,info:AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host,info)
                 val position=items.indexOfFirst { it.id==id }
@@ -52,37 +56,39 @@ internal class TileGroup(private val host:MainActivity,private val section:TileS
         var localY=0f
         var held=false
         val slop=ViewConfiguration.get(host).scaledTouchSlop
-        view.setOnLongClickListener {
+        handle.setOnLongClickListener {
             if(saving || host.tileFocus!=null || !view.isAttachedToWindow || host.access.blocking)
                 return@setOnLongClickListener false
             val index=items.indexOfFirst { it.id==id }
             val views=items.map { members.getValue(it.id) }
-            view.parent.requestDisallowInterceptTouchEvent(true)
-            host.tileFocus=TileFocus(host,views,index,localX,localY,actions(),::move)
+            handle.parent.requestDisallowInterceptTouchEvent(true)
+            host.tileFocus=TileFocus(host,views,index,localX,localY,actions(),saveCards!=null,::move)
             true
         }
-        view.setOnTouchListener { _,event ->
+        handle.setOnTouchListener { _,event ->
             val focus=host.tileFocus?.takeIf { it.source===view }
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     held=true
                     downX=event.rawX
                     downY=event.rawY
-                    localX=event.x
-                    localY=event.y
+                    val location=IntArray(2)
+                    view.getLocationOnScreen(location)
+                    localX=event.rawX-location[0]
+                    localY=event.rawY-location[1]
                 }
                 MotionEvent.ACTION_MOVE -> if(held) {
                     val dx=event.rawX-downX
                     val dy=event.rawY-downY
                     if(focus!=null) focus.moveFinger(dx,dy)
-                    else if(hypot(dx,dy)>slop) view.cancelLongPress()
+                    else if(hypot(dx,dy)>slop) handle.cancelLongPress()
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
                     if(held && focus!=null) {
-                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                        handle.parent?.requestDisallowInterceptTouchEvent(false)
                         if(event.actionMasked==MotionEvent.ACTION_UP)
                             focus.release(event.rawX-downX,event.rawY-downY)
-                        else focus.dismiss()
+                        else focus.cancelDrag()
                     }
                     held=false
                 }
@@ -115,7 +121,12 @@ internal class TileGroup(private val host:MainActivity,private val section:TileS
         }
         val focus=host.tileFocus
         if(focus==null) applyOrder() else focus.onDrop=::applyOrder
-        host.query({ saveTileOrder(section,newOrder.map { it.id }) },{ saving=false; host.refresh(true) }) {
+        if(saveCards!=null) {
+            saveCards.invoke(newOrder.map { it.id })
+            saving=false
+            return
+        }
+        host.query({ saveTileOrder(requireNotNull(section),newOrder.map { it.id }) },{ saving=false; host.refresh(true) }) {
             saving=false
         }
     }
@@ -161,7 +172,7 @@ private fun backdrop(root:View):Bitmap {
 }
 
 internal class TileFocus(private val host:MainActivity,private val views:List<View>,private val from:Int,
-                         private val grabX:Float,private val grabY:Float,actions:List<TileAction>,
+                         private val grabX:Float,private val grabY:Float,actions:List<TileAction>,private val vertical:Boolean,
                          private val save:(Int,Int)->Unit) {
     val source=views[from]
     var onDrop:(()->Unit)?=null
@@ -181,10 +192,49 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
         parents.filterIsInstance<HorizontalScrollView>().firstOrNull()?.let { intersect(it.relativeTo(root)) }
     }
     private val shade=ImageView(host)
-    private val ghost=ImageView(host)
+    private val fold=if(vertical && source is ViewGroup)
+        (0 until source.childCount).firstNotNullOfOrNull { source.getChildAt(it) as? CardFold }
+        else null
+    private var folding:ValueAnimator?=null
+    private var restore=false
+    private val ghost=object:ImageView(host) {
+        override fun onDraw(canvas:Canvas) {
+            if(restore) source.draw(canvas) else super.onDraw(canvas)
+        }
+    }
+    private val slide=FloatArray(views.size)
+    private val slides=arrayOfNulls<ValueAnimator>(views.size)
+    private val resized=View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->
+        ghost.layoutParams=ghost.layoutParams.apply { height=source.height.coerceAtLeast(1) }
+        ghost.invalidate()
+        views.indices.forEach { if(it!=from) positionNeighbour(it) }
+        if(dragging) place()
+    }
+    private fun positionNeighbour(index:Int) {
+        views[index].translationY=slide[index]*(source.height+14.dp)
+    }
+
+    private fun beginFold() {
+        val content=scroll.getChildAt(0)
+        val animator=fold?.foldForDrag() ?: return
+        restore=true
+        folding=animator
+        // Preserve the viewport at the bottom of the list while content shrinks.
+        content.minimumHeight=maxOf(content.minimumHeight,scroll.height+scroll.scrollY)
+        source.addOnLayoutChangeListener(resized)
+        ghost.setImageDrawable(null)
+        ghost.setWillNotDraw(false)
+        ghost.invalidate()
+    }
     private val menu=host.column()
     private val slop=ViewConfiguration.get(host).scaledTouchSlop/2
     private var dragging=false
+    private var pickupOffset=0f
+    private var pickup:ValueAnimator?=null
+    private val anchor get()=if(restore) grabY.coerceAtMost(34.dp.toFloat()) else grabY
+    private fun followFinger() {
+        ghost.translationY=fingerY-anchor+pickupOffset
+    }
     private var lastX=0f
     private var lastY=0f
     private var target=from
@@ -194,7 +244,9 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
 
     init {
         deck?.pauseForPickup(true)
-        val image=Bitmap.createBitmap(source.width.coerceAtLeast(1),source.height.coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+        // Long, expanded category lists can exceed both the screen and GPU texture limits.
+        val previewHeight=if(vertical) minOf(source.height,(viewport.height()-156.dp).coerceAtLeast(60.dp)) else source.height
+        val image=Bitmap.createBitmap(source.width.coerceAtLeast(1),previewHeight.coerceAtLeast(1),Bitmap.Config.ARGB_8888)
         source.isPressed=false
         source.draw(Canvas(image))
         source.alpha=0f
@@ -202,10 +254,11 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
         shade.setImageBitmap(backdrop(root))
         shade.foreground=android.graphics.drawable.ColorDrawable(0x73020710)
         layer.addView(shade,fill,fill)
-        ghost.background=shape(field,16,stroke)
+        if(!vertical) ghost.background=shape(field,16,stroke)
+        else ghost.pivotY=0f
         ghost.setImageBitmap(image)
         ghost.elevation=10.dp.toFloat()
-        layer.addView(ghost,source.width,source.height)
+        layer.addView(ghost,source.width,previewHeight)
         menu.background=shape(surface,20,stroke)
         menu.pad(6,6)
         menu.elevation=16.dp.toFloat()
@@ -225,8 +278,9 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
         val x=(start.centerX()-width/2).coerceIn(12.dp,(root.width-width-12.dp).coerceAtLeast(12.dp))
         val top=viewport.top+8.dp
         val bottom=viewport.bottom-8.dp
-        val tileTop=start.top.coerceIn(top,maxOf(top,bottom-start.height()))
-        val below=bottom-tileTop-start.height()>=height+10.dp || bottom-tileTop>tileTop-top
+        val minTop=if(vertical) top+height+18.dp else top
+        val tileTop=start.top.coerceIn(minTop,maxOf(minTop,bottom-previewHeight))
+        val below=!vertical && (bottom-tileTop-start.height()>=height+10.dp || bottom-tileTop>tileTop-top)
         val room=if(below) bottom-tileTop-start.height() else tileTop-top
         val menuHeight=minOf(height,maxOf(64.dp,room-10.dp))
         val y=if(below) tileTop+start.height()+10.dp else tileTop-menuHeight-10.dp
@@ -254,15 +308,28 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
         if(!dragging) {
             if(hypot(dx,dy)<=slop) return
             dragging=true
+            beginFold()
+            if(vertical) {
+                // A tall card can be repositioned to fit the menu. Ease only
+                // that displacement away, keeping touch deltas one-to-one.
+                pickupOffset=ghost.translationY-(start.top+grabY-anchor)
+                if(kotlin.math.abs(pickupOffset)>1f) {
+                    pickup=pullAnimation(pickupOffset,0f) {
+                        pickupOffset=it
+                        followFinger()
+                    }.apply { duration=150L; start() }
+                }
+            }
             (menu.parent as View).visibility=View.GONE
             shade.setImageDrawable(null)
             shade.visibility=View.GONE
-            ghost.animate().scaleX(1.07f).scaleY(1.07f).translationZ(5.dp.toFloat()).setDuration(130).start()
+            val zoom=if(vertical) 1.025f else 1.07f
+            ghost.animate().scaleX(zoom).scaleY(zoom).translationZ(5.dp.toFloat()).setDuration(130).start()
         }
         lastX=dx
         lastY=dy
-        ghost.translationX=start.left+dx
-        ghost.translationY=start.top+dy
+        ghost.translationX=start.left+if(vertical) 0f else dx
+        followFinger()
         place()
         layer.removeCallbacks(edge)
         scheduleEdgeScroll()
@@ -294,7 +361,12 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
         val x=(start.left+grabX+lastX).roundToInt()
         val y=fingerY.roundToInt()
         valid=viewport.contains(x,y) && area.contains(x,y+shift)
-        val next=if(!valid) from else slots.indices.minBy { i ->
+        val next=if(!valid) from else if(vertical) slots.indices.minBy { i ->
+            val rect=slots[i]
+            val top=rect.top+if(i>from) source.height-start.height() else 0
+            val bottom=top+if(i==from) source.height else rect.height()
+            maxOf(top-y-shift,y+shift-bottom,0)
+        } else slots.indices.minBy { i ->
             hypot((slots[i].centerX()-x).toFloat(),(slots[i].centerY()-y-shift).toFloat())
         }
         ghost.alpha=if(valid) 1f else .62f
@@ -306,20 +378,59 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
                 i in target until from -> i+1
                 else -> i
             }
-            views[i].animate().translationX((slots[dest].left-slots[i].left).toFloat())
+            // The moving gap is the height of the lifted card, not the height
+            // of each differently sized neighbour.
+            if(vertical) {
+                slides[i]?.cancel()
+                slides[i]=ValueAnimator.ofFloat(slide[i],(dest-i).toFloat()).apply {
+                    duration=145
+                    addUpdateListener {
+                        slide[i]=it.animatedValue as Float
+                        positionNeighbour(i)
+                    }
+                    start()
+                }
+            } else views[i].animate().translationX((slots[dest].left-slots[i].left).toFloat())
                 .translationY((slots[dest].top-slots[i].top).toFloat()).setDuration(155).start()
         }
     }
 
     fun release(dx:Float,dy:Float) {
-        if(!dragging) return
+        if(!dragging && (!vertical || kotlin.math.abs(dy)<=slop)) return
         moveFinger(dx,dy)
-        val destination=if(valid) target else from
+        finishDrag(if(valid) target else from)
+    }
+
+    fun cancelDrag() {
+        if(dragging && vertical) {
+            valid=false
+            lastX=-root.width*2f
+            place()
+            finishDrag(from)
+        } else dismiss()
+    }
+
+    private fun finishDrag(destination:Int) {
         dragging=false
+        layer.removeCallbacks(edge)
         if(destination!=from) save(from,destination)
+        // A quick release still completes the fold before landing and reopening.
+        val pending=folding
+        if(pending!=null && pending.isRunning) {
+            pending.addListener(object:AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation:Animator) {
+                    if(host.tileFocus===this@TileFocus) land(destination)
+                }
+            })
+        } else land(destination)
+    }
+
+    private fun land(destination:Int) {
+        pickup?.cancel()
         ghost.animate().cancel()
+        val landing=if(vertical && destination>from) slots[destination].bottom-start.height() else slots[destination].top
         ghost.animate().translationX(slots[destination].left.toFloat())
-            .translationY((slots[destination].top-shift).toFloat())
+            .translationY((landing-shift).toFloat())
             .scaleX(1f).scaleY(1f).setDuration(145).withEndAction { dismiss() }.start()
     }
 
@@ -332,6 +443,10 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
         screen.importantForAccessibility=oldAccessibility
         ghost.animate().cancel()
         root.removeView(layer)
+        pickup?.cancel()
+        source.removeOnLayoutChangeListener(resized)
+        slides.forEach { it?.cancel() }
+        folding?.end()
         for(view in views) {
             view.animate().cancel()
             view.translationX=0f
@@ -339,6 +454,7 @@ internal class TileFocus(private val host:MainActivity,private val views:List<Vi
             view.alpha=1f
         }
         onDrop?.invoke()
+        if(restore) fold?.restoreAfterDrag()
         deck?.pauseForPickup(false)
     }
 }

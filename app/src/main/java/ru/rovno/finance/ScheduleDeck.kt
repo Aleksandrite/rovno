@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 // The rail keeps its scroll position when the grid opens. Only build the grid on demand.
 internal class ScheduleDeck(ctx:Context, private val count:Int, private val tile:(Int,Boolean)->View):
-    FrameLayout(ctx) {
+    FrameLayout(ctx),CardFold {
     private val rail=ctx.row()
     private var spread=0f
     private val scroller=object:HorizontalScrollView(ctx) {
@@ -122,6 +122,16 @@ internal class ScheduleDeck(ctx:Context, private val count:Int, private val tile
 
     fun pauseForPickup(paused:Boolean) {
         if(paused) motion?.pause() else motion?.resume()
+    }
+
+    override fun foldForDrag():ValueAnimator? {
+        if(!expanded) return null
+        animateRows(open=false)
+        return motion
+    }
+
+    override fun restoreAfterDrag() {
+        if(expanded) animateRows(open=true)
     }
 
     private fun stop() {

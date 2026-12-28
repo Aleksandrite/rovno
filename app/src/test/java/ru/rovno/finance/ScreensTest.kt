@@ -44,14 +44,98 @@ class ScreensTest {
         try {
             val host=controller.get()
             val root=host.findViewById<View>(android.R.id.content)
-            await { root.find("Задать лимит")!=null }
+            await { root.find("Лимит")!=null }
             host.forecastChat(data)
-            fun waitForReply()=repeat(23) { ui.idleFor(Duration.ofMillis(40)) }
+            fun waitForReply()=repeat(155) { ui.idleFor(Duration.ofMillis(40)) }
             fun send(text:String) {
                 dialogRoot.click("Отправить · "+text)
                 waitForReply()
             }
+            assertNull(dialogRoot.find("Отправить · Своя сумма"))
+            assertNotNull(dialogRoot.find("Участников: 1"))
+            repeat(3) { index ->
+                ui.idleFor(Duration.ofMillis(420))
+                assertNotNull(dialogRoot.find("Участников: ${index+2}"))
+            }
+            repeat(2) { waitForReply() }
+            val greetings=dialogRoot.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val voices=listOf("Я Хранитель","Я Балансирующий","Я Щедрый","Мы втроём")
+            val positions=voices.map { voice -> greetings.indexOfFirst { it.contains(voice,ignoreCase=true) } }
+            assertTrue(positions.first()>=0 && positions.zipWithNext().all { (a,b) -> a<b })
+            send("Кто вы такие?")
             waitForReply()
+            for(line in listOf("Привет, я Щедрый 😉","Подскажу, где можно чуть разгуляться и не уйти в минус 😎",
+                "Щедрый 🥳","Экономия без фанатизма"))
+                assertNotNull(line,dialogRoot.find(line))
+            assertNull(dialogRoot.find("Если передумаете, зажмите свой ответ и нажмите на карандаш ✏️"))
+            val more=dialogRoot.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            for(voice in voices.take(2)) assertEquals(2,more.count { it.contains(voice,ignoreCase=true) })
+            dialogRoot.click("Кто вы такие?")
+            assertNotNull(dialogRoot.find("Редактировать"))
+            dialogRoot.click("Отменить выделение")
+            ui.idleFor(Duration.ofMillis(200))
+            assertNull(dialogRoot.find("Редактировать"))
+            dialogRoot.click("Кто вы такие?")
+            dialog.cancel()
+            ui.idleFor(Duration.ofMillis(200))
+            assertNotNull(dialogRoot.find("Кто вы такие?"))
+            val own=dialogRoot.all().first { it.contentDescription?.startsWith("Ваш ответ · Кто вы такие?")==true }
+            val history=dialogRoot.all().filterIsInstance<ScrollView>().first()
+            history.computeScroll()
+            history.scrollTo(0,(own.top-160.dp).coerceAtLeast(0))
+            ui.idleFor(Duration.ofMillis(120))
+            val arrow=checkNotNull(dialogRoot.find("К последнему сообщению"))
+            assertTrue(arrow.isShown)
+            arrow.performClick()
+            repeat(25) { ui.idleFor(Duration.ofMillis(25)); history.computeScroll() }
+            assertFalse(history.canScrollVertically(1))
+            assertFalse(arrow.isShown)
+            history.scrollTo(0,(own.top-160.dp).coerceAtLeast(0))
+            ui.idleFor(Duration.ofMillis(120))
+            assertTrue(own.performLongClick())
+            ui.idleFor(Duration.ofMillis(240))
+            capture(dialogRoot,"budget-pencil",320,760)
+            val pencil=checkNotNull(dialogRoot.find("Редактировать"))
+            val answerAt=IntArray(2)
+            val pencilAt=IntArray(2)
+            own.getLocationInWindow(answerAt)
+            pencil.getLocationInWindow(pencilAt)
+            assertEquals(answerAt[0]+own.width/2,pencilAt[0]+pencil.width/2)
+            assertEquals(answerAt[1]+4.dp,pencilAt[1]+pencil.height)
+            val timeline=host.access.sheets.last().body
+            val earlier=timeline.getChildAt(timeline.indexOfChild(own)-1)
+            val newest=timeline.getChildAt(timeline.childCount-1)
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+            dialogRoot.click("Редактировать")
+            repeat(8) { ui.idleFor(Duration.ofMillis(20)) }
+            if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue("Last row ${newest.alpha}, answer ${own.alpha}",newest.alpha<own.alpha)
+                assertEquals(1f,earlier.alpha,0.01f)
+                capture(dialogRoot,"budget-removal",320,760)
+            }
+            waitForReply()
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            assertNotNull(dialogRoot.find("Отправить · Кто вы такие?"))
+            dialogRoot.click("Отправить · Давайте начнём")
+            // Robolectric can advance past the entire typing pause during the opening animation.
+            // Observe the actual child order instead of sampling one instant on its virtual clock.
+            val body=host.access.sheets.last().body
+            val events=mutableListOf<String>()
+            body.setOnHierarchyChangeListener(object:ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent:View,child:View) {
+                    when(child.contentDescription?.toString()) {
+                        "Балансирующий печатает" -> events.add("typing")
+                        "Отправить · Своя сумма" -> events.add("controls")
+                    }
+                }
+                override fun onChildViewRemoved(parent:View,child:View) {
+                    if(child.contentDescription=="Балансирующий печатает") events.add("done")
+                }
+            })
+            waitForReply()
+            body.setOnHierarchyChangeListener(null)
+            assertEquals(listOf("typing","done","typing","done","controls"),events)
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("4\u00a0343.85\u00a0₽") })
             capture(dialogRoot,"budget-narrow",320,760)
             send("Лимит — 89 260.9 ₽")
@@ -59,7 +143,7 @@ class ScreensTest {
             assertNull(dialogRoot.find("Назад"))
             assertNull(dialogRoot.find("Дальше"))
             capture(dialogRoot,"budget-keeper",320,760)
-            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.startsWith("В пределах установленного лимита") }
+            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.contains("В пределах установленного лимита") }
             assertTrue(keeper.text.endsWith("Какую сумму фиксируем?"))
             for(amount in listOf("60\u00a0730.76\u00a0₽","12\u00a0146.15\u00a0₽")) {
                 val pos=keeper.text.indexOf(amount)
@@ -67,16 +151,25 @@ class ScreensTest {
                 assertEquals(keeper.layout.getLineForOffset(pos),keeper.layout.getLineForOffset(pos+amount.lastIndex))
             }
             send("Отложу 12 146.15 ₽")
-            assertNotNull(dialogRoot.find("Ого, за неделю на 2\u00a0703.97\u00a0₽ меньше, чем за прошлую"))
+            assertNotNull(dialogRoot.find("За неделю ушло на 2\u00a0703.97\u00a0₽ меньше, чем за прошлую"))
             assertNotNull(dialogRoot.find("Красиво сэкономили 👏"))
-            assertNotNull(dialogRoot.find("Планируете крупную покупку, которую ещё не учли?"))
+            assertNotNull(dialogRoot.find("Может быть намечается что-то крупное, чего мы ещё не учли? 👀"))
             val scroll=dialogRoot.all().filterIsInstance<ScrollView>().first()
-            assertTrue(scroll.scrollY+scroll.height>=scroll.getChildAt(0).height)
+            // ScrollView normally advances the scroller in the draw pass.
+            repeat(20) { ui.idleFor(Duration.ofMillis(20)); scroll.computeScroll() }
+            assertTrue("Scroll ${scroll.scrollY} height ${scroll.height} content ${scroll.getChildAt(0).height}", scroll.scrollY+scroll.height>=scroll.getChildAt(0).height)
             capture(dialogRoot,"budget-week",320,760)
             send("Да, планирую")
             assertNotNull(dialogRoot.find("Отправить · Оставлю 9 716.92 ₽"))
             assertNotNull(dialogRoot.find("Отправить · Оставлю 4 858.46 ₽"))
             capture(dialogRoot,"budget-sums",320,760)
+            dialogRoot.click("Давайте начнём")
+            dialogRoot.click("Редактировать")
+            waitForReply()
+            assertNotNull(dialogRoot.find("Отправить · Кто вы такие?"))
+            assertNull(dialogRoot.find("Да, планирую"))
+            assertNull(dialogRoot.find("Отправить · Своя сумма"))
+            assertEquals(1,dialogRoot.all().filterIsInstance<TextView>().count { it.text=="Щедрый вступил в чат" })
             val year=BudgetDialogue(data.copy(period=Period(yearMode=true)))
             year.restore(host)
             assertEquals(BudgetStep.LIMIT,year.step)
@@ -87,6 +180,798 @@ class ScreensTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test fun sheetPullGestures() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            fun frames()=ui.idleFor(Duration.ofMillis(500))
+            fun drag(start:Int,delta:Int,action:Int=MotionEvent.ACTION_UP,ms:Long=400,drawer:View?=null,
+                     check:()->Unit={}) {
+                val window=if(drawer==null) dialog else null
+                val time=SystemClock.uptimeMillis()
+                fun point(a:Int,y:Int,t:Long) {
+                    val e=MotionEvent.obtain(time,time+t,a,90.dp.toFloat(),y.dp.toFloat(),0)
+                    if(drawer!=null) drawer.dispatchTouchEvent(e) else window!!.dispatchTouchEvent(e)
+                    e.recycle()
+                }
+                point(MotionEvent.ACTION_DOWN,start,0)
+                for(i in 1..4) point(MotionEvent.ACTION_MOVE,start+delta*i/4,ms*i/4)
+                check()
+                point(action,start+delta,ms+5)
+                frames()
+            }
+            root.click("Лимит")
+            frames()
+            val chat=dialog
+            dialogRoot.click("Строим бюджет 🧱")
+            frames()
+            val info=dialog
+            val panel=(dialogRoot as ViewGroup).getChildAt(0)
+            val widths=listOf("Переименовать","Заново","Удалить чат").map { (dialogRoot.find(it)!!.parent as View).width }
+            assertTrue(widths.min()>0 && widths.max()-widths.min()<=1)
+            capture(dialogRoot,"group-equal")
+            drag(11,0)
+            assertTrue(info.isShowing)
+            drag(11,31) {
+                assertEquals(31.dp.toFloat(),panel.translationY,2f)
+                assertTrue(info.window!!.attributes.dimAmount in .1f.. .5999f)
+            }
+            assertEquals(0f,panel.translationY,.1f)
+            assertEquals(.6f,info.window!!.attributes.dimAmount,.001f)
+            drag(34,180,MotionEvent.ACTION_CANCEL)
+            assertTrue(info.isShowing)
+            assertEquals(0f,panel.translationY,.1f)
+            drag(12,180)
+            assertFalse(info.isShowing)
+            assertSame(chat,dialog)
+            drag(36,56,ms=35)
+            assertFalse(chat.isShowing)
+            val small=Sheet(host,"Короткая")
+            small.show()
+            frames()
+            drag(10,48)
+            assertFalse(small.showing)
+            val list=Sheet(host,"Список")
+            repeat(60) { list.caption("Строка "+it) }
+            list.show()
+            frames()
+            val scroll=list.body.parent as ScrollView
+            scroll.scrollTo(0,600.dp)
+            drag(150,160) {
+                assertEquals(0f,(scroll.parent as View).translationY,.1f)
+                assertTrue(scroll.scrollY<600.dp)
+            }
+            assertTrue(list.showing)
+            scroll.scrollTo(0,0)
+            drag(150,160)
+            assertFalse(list.showing)
+            root.click("Уведомления")
+            frames()
+            val drawer=host.content.getChildAt(1)
+            drag(11,40,drawer=drawer) { assertEquals(40.dp.toFloat(),drawer.translationY,.1f) }
+            assertTrue(host.noticesOpen)
+            drag(11,170,drawer=drawer)
+            assertFalse(host.noticesOpen)
+            assertEquals(1,host.content.childCount)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    // These are static design studies. No folding controls are shipped in the app.
+    @Test fun sheetPullAcrossEditors() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val now=LocalDateTime.now()
+        val categories=Ledger(ctx).use { it.categories() }
+        val food=categories.first { it.name=="Продукты" }
+        val pay=categories.first { it.kind==Kind.INCOME && !it.debt }
+        val debt=categories.first { it.kind==Kind.EXPENSE && it.debt }
+        val milk=Product("Молоко",1.toBigDecimal(),95.toBigDecimal())
+        Ledger(ctx).use { it.saveEntry(Entry(0,food,milk.cost,now,"Лента",products=listOf(milk))) }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            fun closeByHandle(opening:Boolean=false) {
+                await { dialogRootOrNull()!=null }
+                ui.idleFor(Duration.ofMillis(if(opening) 125 else 450))
+                val window=dialog
+                val panel=(dialogRoot as ViewGroup).getChildAt(0)
+                val pos=IntArray(2)
+                panel.getLocationOnScreen(pos)
+                val initial=panel.translationY
+                val start=SystemClock.uptimeMillis()
+                fun point(action:Int,dy:Int,time:Long) {
+                    val e=MotionEvent.obtain(start,start+time,action,90.dp.toFloat(),pos[1]+(12+dy).dp.toFloat(),0)
+                    window.dispatchTouchEvent(e)
+                    e.recycle()
+                }
+                point(MotionEvent.ACTION_DOWN,0,0)
+                point(MotionEvent.ACTION_MOVE,30,90)
+                assertTrue(panel.translationY>initial)
+                point(MotionEvent.ACTION_MOVE,132,400)
+                point(MotionEvent.ACTION_UP,132,490)
+                ui.idleFor(Duration.ofMillis(420))
+                assertFalse(window.isShowing)
+            }
+            host.entryEditor(food)
+            closeByHandle(opening=true)
+            host.entryEditor(pay)
+            closeByHandle()
+            val rule=Schedule("Магазин",food,500.toBigDecimal(),now.toLocalDate())
+            host.scheduleEditor(rule)
+            closeByHandle()
+            host.scheduleEditor(rule.copy(id=1))
+            closeByHandle()
+            host.debtDetails(Debt(Entry(1,debt,400.toBigDecimal(),now),"Анна",now.toLocalDate(),emptyList()))
+            closeByHandle()
+            host.openPrice(milk.name)
+            closeByHandle()
+            val goal=Goal(1,"Отпуск",5000.toBigDecimal(),listOf(Deposit(1,100.toBigDecimal(),now,null)),Design.PIG,-1,"")
+            val page=host.goalPage(listOf(goal))
+            for(action in listOf("Добавить цель","Изменить цель · Отпуск","Пополнить","Снять","Пополнения · Отпуск")) {
+                page.click(action)
+                closeByHandle()
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun sheetPullPreview() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            root.click("Лимит")
+            ui.idleFor(Duration.ofSeconds(14))
+            val chat=dialogRoot
+            chat.click("Строим бюджет 🧱")
+            ui.idleFor(Duration.ofMillis(500))
+            val window=dialog
+            val top=dialogRoot
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+            val frames=File("build/screens/pull").apply { mkdirs() }
+            val scale=393f/chat.width
+            val image=Bitmap.createBitmap(393,(chat.height*scale).toInt(),Bitmap.Config.ARGB_8888)
+            var index=0
+            fun sample() {
+                val canvas=Canvas(image)
+                canvas.scale(scale,scale)
+                chat.draw(canvas)
+                if(window.isShowing) {
+                    canvas.drawColor(tint(0,(255*window.window!!.attributes.dimAmount).toInt()))
+                    canvas.translate(0f,(chat.height-top.height).toFloat())
+                    top.draw(canvas)
+                }
+                File(frames,("${100+index++}.png")).outputStream().use {
+                    image.compress(Bitmap.CompressFormat.PNG,100,it)
+                }
+            }
+            fun advance() {
+                // Drive each Choreographer frame before sampling the 40 ms GIF interval.
+                repeat(4) { ui.idleFor(Duration.ofMillis(10)) }
+                sample()
+            }
+            fun pull(steps:List<Int>) {
+                val time=SystemClock.uptimeMillis()
+                fun point(a:Int,dy:Int) {
+                    val e=MotionEvent.obtain(time,SystemClock.uptimeMillis(),a,175.dp.toFloat(),(12+dy).dp.toFloat(),0)
+                    window.dispatchTouchEvent(e)
+                    e.recycle()
+                }
+                point(MotionEvent.ACTION_DOWN,0)
+                for(d in steps) { ui.idleFor(Duration.ofMillis(40)); point(MotionEvent.ACTION_MOVE,d); sample() }
+                point(MotionEvent.ACTION_UP,steps.last())
+                val positions=List(9) {
+                    advance()
+                    if(window.isShowing) (top as ViewGroup).getChildAt(0).translationY else top.height.toFloat()
+                }
+                if(steps.last()>112 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue(positions.toString(),positions.zipWithNext().all { (a,b) -> a<=b })
+                    assertTrue(positions.toString(),positions.distinct().size>=4)
+                    assertTrue(positions.toString(),positions.first()>steps.last().dp)
+                }
+            }
+            sample()
+            pull(listOf(10,21,32,44,55,61,64,65))
+            assertTrue(window.isShowing)
+            pull(listOf(10,22,44,69,99,131,160,185,208))
+            assertFalse(window.isShowing)
+            image.recycle()
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun guideDesignStudies() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val today=java.time.LocalDate.of(2026,12,29)
+            val data=Forecast(Period(java.time.YearMonth.from(today)),today,"89260.90".toBigDecimal(),
+                "28530.14".toBigDecimal(),"60730.76".toBigDecimal(),List(20){ 2900.toBigDecimal() },
+                listOf(980,4350,1690,2350,1500,790,570).map { it.toBigDecimal() })
+            host.forecastPrefs.edit().putInt("guideGraph",1).putString("mode","FREE").apply()
+            val board=host.column().apply { setBackgroundColor(backdrop); pad(16) }
+            fun caption(s:String)=board.put(host.label(s,14,muted,true),top=17,left=4)
+            fun compact(stacked:Boolean)=host.panel().apply {
+                pad(16,12)
+                val head=put(host.row().apply { minimumHeight=42.dp })
+                val values=head.put(host.column(),0,wrap,1f)
+                val title=values.put(host.row())
+                title.put(host.label("Сегодня",if(stacked) 14 else 17,if(stacked) muted else ink,true),wrap)
+                title.put(host.icon(R.drawable.ic_next,muted,17),17.dp,17.dp,left=3)
+                val sum=data.dailyGuide.rubles()
+                if(stacked) {
+                    values.put(host.figure(sum,24,green).single(),top=3)
+                    val graph=host.forecastPanel(data)
+                    val line=graph.getChildAt(1) as ViewGroup
+                    val plot=line.getChildAt(1)
+                    line.removeView(plot)
+                    head.put(plot,70.dp,37.dp)
+                } else title.put(host.figure(sum,19,green,android.view.Gravity.END).single(),0,wrap,1f,left=5)
+                head.put(host.roundButton(R.drawable.ic_info,"Как рассчитан ориентир",{},muted,0),40.dp,40.dp,left=3)
+                head.put(host.roundButton(R.drawable.ic_forecast_chat,"Обсудить прогноз",{}),40.dp,40.dp)
+            }
+            caption("А   ·   Раздельные кнопки")
+            board.put(host.forecastPanel(data),top=8)
+            caption("Б   ·   Общая панель")
+            val alt=board.put(host.forecastPanel(data),top=8)
+            val header=alt.getChildAt(0) as android.widget.LinearLayout
+            val info=header.getChildAt(1)
+            val chat=header.getChildAt(2)
+            header.removeViews(1,2)
+            val pair=header.put(host.row().apply { background=shape(tint(blue,24),20) },wrap,left=4)
+            chat.background=null
+            pair.put(chat,40.dp,40.dp)
+            pair.put(View(host).apply { setBackgroundColor(tint(blue,65)) },1.dp,18.dp)
+            pair.put(info,40.dp,40.dp)
+            caption("1   ·   Сумма в одну строку")
+            board.put(compact(false),top=8)
+            caption("2   ·   Сумма и траты за неделю")
+            board.put(compact(true),top=8)
+            caption("Без лимита")
+            board.put(host.forecastPanel(data.copy(limit=null)),top=8)
+            val w=393.dp
+            board.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.UNSPECIFIED)
+            capture(board,"guide-studies",393,board.measuredHeight/1.dp+1)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastGuideSeparatesCurrentAndNextLimits() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val today=java.time.LocalDate.of(2026,12,28)
+            val data=Forecast(Period(java.time.YearMonth.from(today)),today,15000.toBigDecimal(),
+                "28530.14".toBigDecimal(),"60730.76".toBigDecimal(),emptyList(),
+                listOf(180,420,1200,240,100,390,265).map { it.toBigDecimal() },
+                plannedNext="25677.13".toBigDecimal())
+            fun balance(card:Card?)=host.balancePanel(Totals("10877.53".toBigDecimal(),data.spent),
+                data.balance,"Баланс на конец месяца",card) as BalancePanel
+            assertTrue(darkTheme)
+            assertFalse((balance(null).find(data.balance.rubles()) as TextView).typeface.isBold)
+            val bank=Card(1,"ВТБ","6170")
+            assertEquals(BalanceStyle.GRAPHITE,balance(null).style)
+            assertEquals(BalanceStyle.GRAPHITE,balance(bank).style)
+            assertEquals(BalanceStyle.GRAPHITE,balance(bank.copy(bank="Т-Банк")).style)
+            assertEquals(BalanceStyle.GRAPHITE,balance(bank.copy(bank="Сбербанк")).style)
+            assertNull(balance(null).find("•••• 6170"))
+            assertNotNull(balance(bank).find("•••• 6170"))
+            val panel=host.forecastPanel(data)
+            assertNotNull(panel.find("Лимит превышен"))
+            assertNotNull(panel.find("Обсудить прогноз"))
+            assertNotNull(panel.find(data.dailyGuide.rubles()))
+            assertNull(panel.find("Режим расходов · Балансирующий"))
+            val preview=host.column().apply { setBackgroundColor(0xff121212.toInt()); pad(16) }
+            preview.put(balance(bank))
+            val variants=host.column().apply { setBackgroundColor(0xff121212.toInt()); pad(16) }
+            for((index,name) in listOf("Столбики","Линия","Кольцо").withIndex()) {
+                panel.click("Как рассчитан ориентир")
+                assertNotNull(dialogRoot.find("Январь 2027 · лимит "+data.plannedNext!!.chatRubles()))
+                dialogRoot.click(name)
+                dialogRoot.click("Закрыть")
+                ui.idleFor(Duration.ofMillis(320))
+                assertEquals(index,host.forecastPrefs.getInt("guideGraph",0))
+                preview.put(host.forecastPanel(data),top=14)
+                variants.put(host.forecastPanel(data.copy(limit=40000.toBigDecimal())),top=14)
+            }
+            capture(preview,"forecast-graphite",393,770)
+            capture(variants,"forecast-within",393,720)
+            val narrow=host.column().apply { setBackgroundColor(0xff121212.toInt()); pad(16) }
+            narrow.put(balance(null))
+            narrow.put(host.forecastPanel(data.copy(limit=null)),top=14)
+            narrow.put(host.forecastPanel(data.copy(limit=data.spent)),top=14)
+            capture(narrow,"forecast-narrow",320,625)
+            val blank=host.forecastPanel(data.copy(limit=null))
+            assertNotNull(blank.find("Лимит"))
+            assertNull(blank.find("15182.69".toBigDecimal().rubles()))
+            host.privacy.setHidden(true)
+            assertNull(balance(bank).find("•••• 6170"))
+            val hidden=host.forecastPanel(data)
+            assertNotNull(hidden.find(HIDDEN_AMOUNT))
+            assertTrue(hidden.all().filterIsInstance<TextView>().none { it.text.any(Char::isDigit) })
+            hidden.click("Как рассчитан ориентир")
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().none { it.text.contains("483") })
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastReturnToQuestionAndDates() {
+        val today=java.time.LocalDate.now()
+        val data=Forecast(Period(),today,null,0.toBigDecimal(),15000.toBigDecimal(),
+            List(10) { 500.toBigDecimal() },emptyList())
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            val key=data.period.budgetKey+".times"
+            fun waitForTurn()=ui.idleFor(Duration.ofSeconds(14))
+            fun send(text:String) { dialogRoot.click("Отправить · $text"); waitForTurn() }
+            fun stamps()=dialogRoot.all().filterIsInstance<ChatStamp>().toList()
+            host.forecastChat(data)
+            waitForTurn()
+            send(Chat.start())
+            val before=stamps().size
+            send(Chat.custom())
+            assertNotNull(dialogRoot.find(Chat.inputLimit("месяц")))
+            assertEquals(before+2,stamps().size)
+            dialogRoot.click("Отправить · "+Chat.ready())
+            assertNull(dialogRoot.find(Chat.inputLimit("месяц")))
+            assertEquals(before+1,stamps().size)
+            assertNotNull(dialogRoot.find("Отправить · Лимит — 15 000 ₽"))
+            assertNotNull(dialogRoot.find(Chat.proposeLimit(15000.toBigDecimal().chatRubles(),"месяц")))
+            waitForTurn()
+            assertTrue(stamps().all { it.text.matches(Regex("[0-9]{2}:[0-9]{2}")) })
+            send("Лимит — 15 000 ₽")
+            send(Chat.details())
+            send(Chat.custom())
+            send(Chat.ready())
+            assertNotNull(dialogRoot.find("Отправить · Отложу 3 000 ₽"))
+            assertEquals(2,stamps().count { it.own && (it.parent as View).find(Chat.custom())!=null })
+            dialogRoot.click("Закрыть")
+            waitForTurn()
+            val times=org.json.JSONObject(host.forecastPrefs.getString(key,null)!!)
+            val old=today.withDayOfYear(1).minusDays(1)
+            fun epoch(day:java.time.LocalDate,h:Int,m:Int)=day.atTime(h,m).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            for(k in listOf("0.helloSave.0","0.helloBalance.0","0.helloFree.0")) {
+                assertTrue(k,times.has(k))
+                times.put(k,epoch(old,23,59))
+            }
+            times.put("0.helloFree.1",epoch(today,0,1))
+            host.forecastPrefs.edit().putString(key,times.toString()).apply()
+            host.forecastChat(data)
+            waitForTurn()
+            assertEquals("31 декабря "+old.year,old.chatDay())
+            assertEquals("1 января",today.withDayOfYear(1).chatDay())
+            assertEquals("00:01",stamps()[3].text.toString())
+            assertEquals("23:59",stamps()[2].text.toString())
+            val body=host.access.sheets.last().body
+            assertEquals(1,body.all().filterIsInstance<TextView>().count { it.text.toString()==today.chatDay() })
+            val scroll=body.parent as ScrollView
+            scroll.scrollTo(0,120.dp)
+            val chip=checkNotNull(dialogRoot.find(old.chatDay()))
+            assertTrue(chip.isShown)
+            capture(dialogRoot,"chat-calendar",heightDp=720)
+            scroll.scrollTo(0,750.dp)
+            assertEquals(today.chatDay(),(chip as TextView).text.toString())
+            waitForTurn()
+            assertFalse(chip.isShown)
+            assertNotNull(dialogRoot.find("Отправить · Отложу 3 000 ₽"))
+            capture(dialogRoot,"chat-ready",bottom=true)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastChangeExceededLimitKeepsHistory() {
+        val today=java.time.LocalDate.now()
+        val data=Forecast(Period(),today,15000.toBigDecimal(),"28530.14".toBigDecimal(),
+            "60730.76".toBigDecimal(),List(10) { 500.toBigDecimal() },emptyList())
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            fun frames()=ui.idleFor(Duration.ofSeconds(18))
+            fun send(text:String) { dialogRoot.click("Отправить · $text"); frames() }
+            fun transcript()=host.access.sheets.last().body.all().filterIsInstance<TextView>()
+                .filterNot { it is ChatStamp }.map { it.text.toString() }.toList()
+            host.forecastChat(data)
+            frames()
+            assertNotNull(dialogRoot.find("Отправить · Изменить лимит"))
+            val messages=transcript().dropLast(2)
+            assertTrue(messages.isNotEmpty())
+            send("Изменить лимит")
+            val revised=transcript()
+            assertEquals(messages+Chat.changeNext(),revised.take(messages.size+1))
+            assertEquals(1,dialogRoot.all().filterIsInstance<ChatStamp>().count { it.own })
+            send(Chat.more("3 месяца"))
+            val first=transcript()
+            send(Chat.custom())
+            send(Chat.ready())
+            assertEquals(first.takeWhile { it!=Chat.acceptPlan() },transcript().takeWhile { it!=Chat.custom() })
+            assertNull(dialogRoot.find(Chat.inputNext("месяц")))
+            assertNotNull(dialogRoot.find("Отправить · "+Chat.acceptPlan()))
+            val saved=transcript()
+            dialogRoot.click("Закрыть")
+            frames()
+            host.forecastChat(data)
+            frames()
+            assertEquals(saved,transcript())
+            assertTrue(Chat.moreSpent("150 ₽").endsWith("Но давайте чуть притормозим 😅"))
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastReplyFlightAndPrivacy() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+            root.click("Лимит")
+            repeat(230) { ui.idleFor(Duration.ofMillis(40)) }
+            val chosen=checkNotNull(dialogRoot.find("Отправить · Кто вы такие?"))
+            val other=checkNotNull(dialogRoot.find("Отправить · Давайте начнём"))
+            assertTrue(chosen.width>0)
+            assertTrue(chosen.performClick())
+            repeat(5) { ui.idleFor(Duration.ofMillis(20)) }
+            if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue("scale="+chosen.scaleX,chosen.scaleX>1f)
+                assertTrue("fade="+other.alpha,other.alpha>0f && other.alpha<1f)
+                assertTrue("shift="+chosen.translationY,chosen.translationY!=0f)
+            }
+            dialogRoot.click("Скрыть суммы")
+            repeat(12) { ui.idleFor(Duration.ofMillis(40)) }
+            assertNull(chosen.parent)
+            assertNull(other.parent)
+            assertEquals(1,dialogRoot.all().count { it.contentDescription?.startsWith("Ваш ответ · Кто вы такие?")==true })
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun forecastEmptyAccountPurchaseAndPlan() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            fun advance()=repeat(240) { ui.idleFor(Duration.ofMillis(40)) }
+            fun send(value:String) { dialogRoot.click("Отправить · "+value); advance() }
+            fun contains(value:String)=dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains(value) }
+            root.click("Лимит")
+            advance()
+            send("Давайте начнём")
+            assertTrue(contains("Истории трат пока мало"))
+            assertFalse(contains("тратили в среднем"))
+            send("Своя сумма")
+            assertNull(dialogRoot.find("Отправить · Выбрать готовый ответ"))
+            assertNotNull(dialogRoot.find("Ответить"))
+            capture(dialogRoot,"empty-account-input")
+            dialogRoot.all().filterIsInstance<EditText>().first().setText("15000")
+            dialogRoot.click("Ответить")
+            advance()
+            assertTrue(contains("Данных для прогноза пока недостаточно"))
+            send("Не откладывать — 0 ₽")
+            assertTrue(contains("сравнивать недели пока рано"))
+            assertNotNull(dialogRoot.find("Отправить · Да, планирую"))
+            send("Давай поподробнее")
+            send("Да, планирую")
+            send("Оставлю 3 000 ₽")
+            send("Без запаса")
+            assertTrue(contains("Плановая норма"))
+            assertTrue(contains("15\u00a0000\u00a0₽ ÷ "))
+            val offer=dialogRoot.all().first { it.contentDescription?.startsWith("Выбрать · Балансирующий")==true }
+            assertTrue(offer.performClick())
+            advance()
+            await { root.find("Режим расходов · Балансирующий")!=null }
+            val key=Period().budgetKey
+            assertEquals("15000",host.forecastPrefs.getString(key,null))
+            assertEquals("3000",host.forecastPrefs.getString(key+".upcoming",null))
+            val daily=15000.toBigDecimal().divide(Period().month.lengthOfMonth().toBigDecimal(),2,java.math.RoundingMode.DOWN)
+            assertNotNull(root.find(daily.limitText()))
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastCarryFollowsLedgerAndLimitChanges() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val first=java.time.LocalDate.of(2026,4,12)
+        val period=Period(java.time.YearMonth.from(first))
+        Ledger(ctx).use { db ->
+            val expense=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }
+            fun load(offset:Long,limit:Int=15000)=ctx.forecastSettings(db.forecast(period,
+                db.report(period),limit.toBigDecimal(),first.plusDays(offset))!!)
+            val basis=db.forecast(period,db.report(period),15000.toBigDecimal(),first)!!
+            ctx.saveForecast(basis,SpendingMode.BALANCED)
+            val entry=Entry(0,expense,400.toBigDecimal(),first.atStartOfDay())
+            val id=db.saveEntry(entry)
+            assertEquals("500",load(0).dailyGuide.exact())
+            assertEquals("600",load(1).dailyGuide.exact())
+            db.saveEntry(entry.copy(id=id,amount=650.toBigDecimal()))
+            assertEquals("350",load(1).dailyGuide.exact())
+            db.deleteEntry(id)
+            assertEquals("1000",load(1).dailyGuide.exact())
+            ctx.saveForecast(load(1).copy(limit=9000.toBigDecimal()),SpendingMode.FREE)
+            assertNull(load(1,9000).carry)
+            assertEquals("300",load(1,9000).dailyGuide.exact())
+            ctx.saveForecast(load(1).copy(limit=null),SpendingMode.FREE)
+            assertFalse(ctx.forecastPrefs.contains(period.budgetKey+".rate"))
+        }
+    }
+
+    @Test fun forecastGroupedDebts() {
+        val today=java.time.LocalDate.of(2026,11,1)
+        val inc=Category(17,Kind.INCOME,"Долг","🤝",debt=true)
+        fun loan(id:Long,person:String,due:Int,value:Int):Debt {
+            val entry=Entry(id,inc,value.toBigDecimal(),today.atStartOfDay())
+            return Debt(entry,person,today.withDayOfMonth(due),emptyList())
+        }
+        val a=loan(9,"Леха",15,4200)
+        val b=loan(10," леха ",15,1000)
+        val c=loan(11,"ЛЁХА",17,300)
+        val payment=a.first.copy(id=120,amount=200.toBigDecimal(),category=inc.copy(kind=Kind.EXPENSE))
+        val debts=listOf(c.copy(person="леха"),a.copy(payments=listOf(payment)),b)
+        val byDate=debts.groupDebts()
+        assertEquals(2,byDate.size)
+        assertEquals("5000",byDate.first().remaining.exact())
+        val other=listOf(b.copy(due=today.plusMonths(1)),b.copy(due=null),b.copy(first=payment))
+        assertEquals(4,(debts+other).groupDebts(true).size)
+        val data=Forecast(Period(java.time.YearMonth.from(today)),today,null,0.toBigDecimal(),
+            15000.toBigDecimal(),emptyList(),emptyList(),debts=debts)
+        val draft=BudgetDialogue(data)
+        draft.answer(15000.toBigDecimal())
+        val group=draft.loans.single()
+        assertSame(group,draft.pendingLoan)
+        fun text(mode:SpendingMode)=group.scheduleText(mode,false,today).replace('\u00a0',' ')
+        assertEquals("Напоминаю: 15 ноября вам необходимо вернуть Лехе сумму 5 000 ₽.\nСрок следующего платежа — 17 ноября, размер — 300 ₽.\nОбщий долг составляет 5 300 ₽.",text(SpendingMode.SAVE))
+        assertEquals("15 ноября нужно вернуть Лехе 5 000 ₽, а 17 ноября ещё 300 ₽.\nПредлагаю заранее отложить всю сумму, то есть 5 300 ₽, чтобы потом не ужиматься.",text(SpendingMode.BALANCED))
+        assertEquals("Лехе должок 👀\n15 ноября отдаём 5 000 ₽\n17 ноября ещё 300 ₽\nПрипрячем всё сразу, чтобы без суеты?",text(SpendingMode.FREE))
+        for(mode in SpendingMode.entries) {
+            val hidden=group.scheduleText(mode,true,today)
+            assertEquals(if(mode==SpendingMode.FREE) 2 else 3,hidden.split(HIDDEN_AMOUNT).size-1)
+            assertFalse(hidden.contains("300"))
+        }
+        draft.answerLoan(group,true)
+        assertEquals(setOf(9L,10L,11L),draft.forecast().reservedDebtIds)
+        assertEquals("5300",draft.forecast().debtReserve.exact())
+        assertNull(draft.pendingLoan)
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val now=LocalDateTime.now()
+            val salary=db.categories().first { it.kind==Kind.INCOME && !it.debt }
+            val costs=db.categories().filter { it.kind==Kind.EXPENSE && !it.debt }
+            db.saveEntry(Entry(0,salary,"89260.90".toBigDecimal(),now))
+            listOf("10530.14","8600","7400","2000").forEachIndexed { index,cost ->
+                db.saveEntry(Entry(0,costs[index],cost.toBigDecimal(),now))
+            }
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            draft.save(host)
+            val restored=BudgetDialogue(data).apply { restore(host) }
+            assertEquals("5300",restored.forecast().debtReserve.exact())
+            restored.reconsiderLoan(restored.loans.single())
+            assertEquals("0",restored.forecast().debtReserve.exact())
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Покупки")!=null }
+            await { root.find("Покупки")!=null && root.all().filterIsInstance<TextView>().any { it.currentTextColor==ink } }
+            ui.idleFor(Duration.ofMillis(380))
+            capture(root,"standard-home")
+            root.click("Аналитика")
+            await { root.find("Баланс за месяц")!=null }
+            ui.idleFor(Duration.ofMillis(380))
+            capture(root,"standard-analytics")
+            val list=host.debtPage(debts)
+            assertEquals(2,list.all().filterIsInstance<TextView>().count { it.text.toString().equals("Леха",true) })
+            list.click("Леха")
+            assertNotNull(dialogRoot.find("Выберите запись для просмотра или изменения"))
+            dialogRoot.click("Закрыть")
+            host.forecastPrefs.edit().clear().apply()
+            host.forecastChat(data)
+            fun frames()=repeat(300) { ui.idleFor(Duration.ofMillis(40)) }
+            frames()
+            assertEquals(surface,dialog.window!!.statusBarColor)
+            dialogRoot.click("Отправить · Кто вы такие?")
+            frames()
+            fun lines()=dialogRoot.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertFalse(lines().any { it.contains("зажмите свой ответ") })
+            dialogRoot.click("Отправить · Давайте начнём")
+            frames()
+            val timeline=lines()
+            val start=timeline.indexOf("Давайте начнём")
+            assertTrue(start>=0 && timeline.indexOfFirst { it.contains("А и кстати") }>start)
+            assertTrue(timeline.indexOfFirst { it.contains("зажмите свой ответ") }>start)
+            dialogRoot.click("Отправить · Лимит — 15 000 ₽")
+            frames()
+            assertEquals(1,lines().count { it.contains("Лехе") })
+            capture(dialogRoot,"group-debts",bottom=true)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastLowLimitReview() {
+        val today=java.time.LocalDate.now()
+        val data=Forecast(Period(),today,null,0.toBigDecimal(),0.toBigDecimal(),emptyList(),emptyList())
+        val low=data.copy(limit=1000.toBigDecimal(),spent=6000.toBigDecimal())
+        assertTrue(low.veryLow)
+        assertTrue(low.steps.isEmpty())
+        assertTrue(data.needsWarning("999.99".toBigDecimal()))
+        assertFalse(data.needsWarning("1000.01".toBigDecimal()))
+        assertTrue(data.copy(history=List(8) { 2500.toBigDecimal() }).needsWarning(2100.toBigDecimal()))
+        for(mode in SpendingMode.entries) {
+            val check=LowReview(1000.toBigDecimal(),mode,false)
+            val year=data.copy(period=Period(yearMode=true))
+            val daily=1000.toBigDecimal().divide(year.periodDays.toBigDecimal(),2,java.math.RoundingMode.HALF_UP)
+            assertTrue(check.question(year,false).contains(daily.chatRubles()))
+            assertFalse(check.question(year,true).contains(daily.chatRubles()))
+            assertFalse(check.question(data,false).contains("ниже ваших обычных"))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            fun frames()=ui.idleFor(Duration.ofSeconds(14))
+            fun send(label:String) { dialogRoot.click("Отправить · "+label); frames() }
+            fun type(value:String) {
+                dialogRoot.all().filterIsInstance<EditText>().first().setText(value)
+                dialogRoot.click("Ответить")
+                frames()
+            }
+            host.forecastChat(data)
+            frames()
+            send("Давайте начнём")
+            send("Своя сумма")
+            type("1000")
+            val key=data.period.budgetKey
+            assertFalse(host.forecastPrefs.contains(key))
+            fun controls()=dialogRoot.all().mapNotNull { it.contentDescription?.toString() }
+                .filter { it.startsWith("Отправить · ") }.map { it.substringAfter(" · ") }.toList()
+            val options=listOf("Да, оставить 1 000 ₽","Поставить другую сумму","Убрать лимит","Своя сумма")
+            assertEquals(options,controls())
+            capture(dialogRoot,"low-review",bottom=true)
+            dialogRoot.click("Закрыть")
+            frames()
+            host.forecastChat(data)
+            frames()
+            assertEquals(options,controls())
+            send("Поставить другую сумму")
+            send("Своя сумма")
+            type("750")
+            send("Да, оставить 750 ₽")
+            assertEquals("750",host.forecastPrefs.getString(key,null))
+            await { root.find("Очень низкий лимит")!=null }
+            assertNull(root.find("Ориентир на сегодня"))
+            capture(root,"low-card")
+            root.click("Обсудить прогноз")
+            frames()
+            send("Изменить лимит")
+            send("Своя сумма")
+            type("750.00")
+            assertNull(dialogRootOrNull())
+            root.click("Обсудить прогноз")
+            frames()
+            send("Изменить лимит")
+            send("Своя сумма")
+            type("800")
+            send("Своя сумма")
+            type("800")
+            assertEquals("800",host.forecastPrefs.getString(key,null))
+            host.forecastChat(data.copy(limit=800.toBigDecimal()))
+            frames()
+            send("Изменить лимит")
+            send("Своя сумма")
+            type("600")
+            send("Убрать лимит")
+            assertNull(host.forecastPrefs.getString(key,null))
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun forecastRoundHistoryAndGroup() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            val key=Period().budgetKey
+            val data=Forecast(Period(),java.time.LocalDate.now(),null,0.toBigDecimal(),15000.toBigDecimal(),
+                List(10) { 500.toBigDecimal() },emptyList())
+            fun frames()=ui.idleFor(Duration.ofSeconds(16))
+            fun send(label:String) { dialogRoot.click("Отправить · "+label); frames() }
+            fun lines()=dialogRoot.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            for(mode in SpendingMode.entries) {
+                host.forecastPrefs.edit().clear().apply()
+                host.forecastChat(data)
+                frames()
+                send("Давайте начнём")
+                send("Лимит — 15 000 ₽")
+                send("Не откладывать — 0 ₽")
+                send("Не планирую")
+                assertTrue(dialogRoot.all().first { it.contentDescription?.startsWith("Выбрать · "+mode.title)==true }.performClick())
+                frames()
+                assertEquals(mode.name,host.forecastPrefs.getString("mode",null))
+                val next=data.copy(limit=15000.toBigDecimal(),spent=500.toBigDecimal(),balance=11000.toBigDecimal())
+                host.forecastPrefs.edit().putString("mode",SpendingMode.BALANCED.name).apply()
+                host.forecastChat(next)
+                frames()
+                val sequence=lines()
+                val at=sequence.indexOf(Chat.picked(mode.title))
+                assertTrue(at>0)
+                assertFalse(sequence.any { it.contains(11500.toBigDecimal().chatRubles()) })
+                val names=sequence.drop(at+1).filter { v -> SpendingMode.entries.any { it.title==v } }
+                assertEquals((listOf(mode)+SpendingMode.entries.filter { it!=mode }+SpendingMode.FREE).map { it.title },names)
+                assertTrue(sequence.any { it.startsWith("Нажмите на название группы") })
+                capture(dialogRoot,"winner-"+mode.name,bottom=true)
+                dialogRoot.click("Закрыть")
+                frames()
+                host.forecastChat(next)
+                assertEquals(sequence,lines())
+                dialogRoot.click("4 участника")
+                assertNotNull(dialogRoot.find("Босс (Вы)"))
+                assertNotNull(dialogRoot.find("🏗️"))
+                frames()
+                capture(dialogRoot,"group-info")
+                dialogRoot.click("Переименовать")
+                dialogRoot.all().filterIsInstance<EditText>().first().setText("Наша смета")
+                dialogRoot.click("Сохранить")
+                frames()
+                assertNotNull(dialogRoot.find("Наша смета"))
+                dialogRoot.click("Закрыть")
+                frames()
+                host.forecastChat(next)
+                dialogRoot.click("Наша смета")
+                if(mode!=SpendingMode.FREE) {
+                    dialogRoot.click("Заново")
+                    frames()
+                    assertNull(dialogRoot.find(Chat.picked(mode.title)))
+                    assertNull(dialogRoot.find("Давайте начнём"))
+                    assertNotNull(dialogRoot.find("Отправить · Своя сумма"))
+                    assertNotNull(dialogRoot.find("Отправить · Лимит — 11 500 ₽"))
+                    assertEquals("15000",host.forecastPrefs.getString(key,null))
+                    dialogRoot.click("Наша смета")
+                }
+                val other=Period().copy(yearMode=true).budgetKey
+                host.forecastPrefs.edit().putString(other,"200000").putString(key+".savings","235")
+                    .putStringSet(key+".debts",setOf("15")).putString(key+".low","900").apply()
+                val before=host.forecastPrefs.all
+                dialogRoot.click("Удалить чат")
+                frames()
+                assertNotNull(dialogRoot.find("История переписки и установленный лимит за этот период будут удалены. Это действие нельзя отменить."))
+                capture(dialogRoot,"delete-confirm")
+                dialogRoot.click("Отмена")
+                assertEquals(before,host.forecastPrefs.all)
+                dialogRoot.click("Удалить чат")
+                dialogRoot.click("Удалить")
+                frames()
+                val prefs=host.forecastPrefs
+                assertFalse(prefs.contains("chat."+key))
+                assertFalse(prefs.contains("group."+key))
+                assertFalse(prefs.contains(key))
+                assertTrue(prefs.all.keys.none { it.startsWith("$key.") })
+                assertEquals("200000",prefs.getString(other,null))
+                await { root.find("Лимит")!=null }
+                root.click("Лимит")
+                frames()
+                assertNotNull(dialogRoot.find(DEFAULT_GROUP))
+                for(speaker in SpendingMode.entries) assertNotNull(dialogRoot.find(speaker.title+" вступил в чат"))
+                for(intro in listOf(Chat.helloSave(),Chat.helloBalance(),Chat.helloFree())) {
+                    assertTrue(lines().any { it.startsWith(intro.substringBefore(' ').trim()) })
+                }
+                capture(dialogRoot,"chat-fresh",bottom=true)
+                assertNull(dialogRoot.find(Chat.picked(mode.title)))
+                assertNotNull(dialogRoot.find("Отправить · Давайте начнём"))
+                send("Давайте начнём")
+                assertNotNull(dialogRoot.find("Отправить · Своя сумма"))
+                dialogRoot.click("Закрыть")
+                frames()
+            }
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun forecastLoanChat() {
@@ -101,28 +986,39 @@ class ScreensTest {
             List(12) { 900.toBigDecimal() },emptyList(),scheduled=2000.toBigDecimal(),
             debts=listOf(alex,anna,Debt(entry.copy(id=12,category=out),"Иван",null,emptyList()),
                 Debt(entry.copy(id=13),"Егор",null,listOf(payment.copy(amount=entry.amount)))))
+        val sample=BudgetDialogue(data.copy(debts=listOf(alex,anna,anna.copy(first=entry.copy(id=10),person="Елена"))))
+        assertEquals(SpendingMode.entries.toSet(),sample.loans.map(sample::loanSpeaker).toSet())
+        assertTrue(sample.loanQuestion(sample.loans[1],false).contains("Ещё висит долг"))
+        assertFalse(sample.loanQuestion(sample.loans[1],false).contains("вернуть через"))
+        assertTrue(sample.loanQuestion(sample.loans.first(),false).contains("Срок возврата"))
+        assertTrue(sample.loanQuestion(sample.loans.last(),false).contains("Отложим деньги сейчас"))
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             val host=controller.get()
             val root=host.findViewById<View>(android.R.id.content)
-            await { root.find("Задать лимит")!=null }
-            fun frames(n:Int=23)=repeat(n) { ui.idleFor(Duration.ofMillis(40)) }
+            await { root.find("Лимит")!=null }
+            fun frames(n:Int=150)=repeat(n) { ui.idleFor(Duration.ofMillis(40)) }
             fun send(text:String) {
                 dialogRoot.click("Отправить · "+text)
                 frames()
             }
             fun contains(text:String)=dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains(text) }
             host.forecastChat(data)
-            frames()
+            frames(200)
+            send("Давайте начнём")
+            frames(40)
+            assertTrue(contains("зажмите свой ответ"))
             assertTrue(contains("регулярные платежи"))
             send("Лимит — 20 000 ₽")
             assertTrue(contains("Александр"))
             assertTrue(contains(3000.toBigDecimal().chatRubles()))
             capture(dialogRoot,"budget-loan",393,852)
             val timeline=dialogRoot.all().filterIsInstance<ScrollView>().first().getChildAt(0) as ViewGroup
-            val reply=timeline.getChildAt(1)
-            assertEquals(10.dp,reply.top-timeline.getChildAt(0).bottom)
-            assertEquals(10.dp,timeline.getChildAt(2).top-reply.bottom)
+            val offset=timeline.childCount-5
+            val reply=timeline.getChildAt(offset+1)
+            assertEquals(10.dp,reply.top-timeline.getChildAt(offset).bottom)
+            assertEquals(10.dp,timeline.getChildAt(offset+2).top-reply.bottom)
+            assertEquals(16.dp,timeline.getChildAt(offset+3).top-timeline.getChildAt(offset+2).bottom)
             dialogRoot.click("Скрыть суммы")
             frames()
             assertFalse(contains(3000.toBigDecimal().chatRubles()))
@@ -134,6 +1030,14 @@ class ScreensTest {
             frames()
             host.forecastChat(data)
             frames()
+            send("Пока нет")
+            dialogRoot.click("Да, отложим")
+            dialogRoot.click("Редактировать")
+            frames()
+            assertFalse(contains("Анна"))
+            assertNotNull(dialogRoot.find("Отправить · Да, отложим"))
+            send("Да, отложим")
+            assertNotNull(dialogRoot.find("Отправить · Пока нет"))
             send("Пока нет")
             assertFalse(contains("Егор") || contains("Иван"))
             assertTrue(contains(10000.toBigDecimal().chatRubles()))
@@ -164,6 +1068,8 @@ class ScreensTest {
             val expense=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }
             val salary=db.categories().first { it.kind==Kind.INCOME && !it.debt }
             db.saveEntry(Entry(0,salary,20000.toBigDecimal(),today.atStartOfDay()))
+            // Exercise the history-based ceiling with seven prior spending days.
+            repeat(7) { db.saveEntry(Entry(0,expense,1000.toBigDecimal(),today.withDayOfMonth(1).minusDays(it+1L).atStartOfDay())) }
             val bill=Schedule("МТС",expense,1000.toBigDecimal(),today,automatic=true,subcategory="МТС")
             db.saveSchedule(bill)
             db.saveSchedule(bill.copy(title="Интернет",due=today.plusDays(2),automatic=false,subcategory=""))
@@ -182,7 +1088,7 @@ class ScreensTest {
             val manual=forecast()
             assertEquals("0",manual.scheduled.exact())
             assertEquals("1000",manual.bookedAhead.exact())
-            assertEquals("650",manual.allowance(SpendingMode.FREE)!!.exact())
+            assertEquals("965",manual.allowance(SpendingMode.FREE)!!.exact())
         }
     }
 
@@ -210,17 +1116,21 @@ class ScreensTest {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         val host=controller.get()
         val root=host.findViewById<ViewGroup>(android.R.id.content)
-        await { root.find("Задать лимит")!=null }
+        await { root.find("Лимит")!=null }
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
         try {
-            fun frames(count:Int=21)=repeat(count) { ui.idleFor(Duration.ofMillis(40)) }
+            fun frames(count:Int=182)=repeat(count) { ui.idleFor(Duration.ofMillis(40)) }
             fun open() {
                 root.click("Обсудить прогноз")
                 assertNotNull(dialogRoot.find("Строим бюджет 🧱"))
+                if(dialogRoot.find("1 участник")!=null) {
+                    frames(200)
+                    dialogRoot.click("Отправить · Давайте начнём")
+                }
                 assertNotNull(dialogRoot.find("4 участника"))
                 assertEquals(fill,dialog.window!!.attributes.height)
-                frames(10)
+                frames()
             }
             fun send(text:String) {
                 dialogRoot.click("Отправить · "+text)
@@ -231,17 +1141,48 @@ class ScreensTest {
                 assertNotNull(dialogRoot.find("Щедрый"))
                 val offer=dialogRoot.all().first { it.contentDescription?.startsWith("Выбрать · Балансирующий")==true }
                 assertTrue(offer.performClick())
-                frames(2)
+                frames(12)
             }
             open()
             capture(dialogRoot,"budget-start")
             send("Своя сумма")
-            dialogRoot.all().filterIsInstance<EditText>().first().setText("14250")
+            val limitForm=dialogRoot
+            val formBody=host.access.sheets.last().body
+            val formIndex=formBody.childCount-2
+            assertEquals(20.dp,formBody.getChildAt(formIndex).top-formBody.getChildAt(formIndex-1).bottom)
+            capture(dialogRoot,"budget-input")
+            limitForm.all().filterIsInstance<EditText>().first().setText("14000")
+            limitForm.click("Калькулятор")
+            "+250".forEach { dialogRoot.click("Клавиша $it") }
+            dialogRoot.click("Готово")
+            frames(3)
+            assertEquals("14 250",limitForm.all().filterIsInstance<EditText>().first().value)
+            assertNull(ctx.forecastPrefs.getString(Period().budgetKey,null))
             dialogRoot.click("Закрыть")
+            frames(12)
             open()
             assertEquals("14250",parseAmount(dialogRoot.all().filterIsInstance<EditText>().first().value)?.exact())
+            val alternative=checkNotNull(dialogRoot.find("Отправить · Выбрать готовый ответ"))
             dialogRoot.click("Ответить")
+            frames(2)
+            val flight=dialogRoot.all().first { it.contentDescription?.startsWith("Ваш ответ · Лимит")==true }
+            if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue("typed scale "+flight.scaleX,flight.scaleX>1f)
+                assertTrue(alternative.alpha<1f && alternative.alpha>0f)
+                assertTrue(flight.translationX!=0f)
+                capture(dialogRoot,"typed-flight")
+            }
+            frames(3)
+            val stamp=flight.all().filterIsInstance<ChatStamp>().single()
+            assertEquals(0,stamp.ticks)
+            assertNull(dialogRoot.find("Хранитель печатает"))
+            frames(6)
+            assertEquals(1,stamp.ticks)
+            assertNull(dialogRoot.find("Хранитель печатает"))
             frames(5)
+            assertEquals(2,stamp.ticks)
+            assertNull(dialogRoot.find("Хранитель печатает"))
+            frames(6)
             val indicator=dialogRoot.find("Хранитель печатает") as ViewGroup
             capture(dialogRoot,"budget-typing")
             fun highestDot()=(2..4).minBy { indicator.getChildAt(it).translationY }
@@ -250,7 +1191,7 @@ class ScreensTest {
             assertEquals(3,highestDot())
             frames(3)
             assertEquals(4,highestDot())
-            frames(10)
+            frames(17)
             assertNull(dialogRoot.find("Хранитель печатает"))
             assertNotNull(dialogRoot.find("Отправить · Отложу 1 600 ₽"))
             assertNotNull(dialogRoot.find("Отправить · Не откладывать — 0 ₽"))
@@ -259,14 +1200,17 @@ class ScreensTest {
             assertTrue(options.zipWithNext().all { (a,b) -> b.top-a.bottom in 1.dp..4.dp })
             capture(dialogRoot,"budget-reserve")
             send("Давай поподробнее")
-            assertNotNull(dialogRoot.find("Отложу меньше"))
+            val replies=dialogRoot.all().mapNotNull { it.contentDescription?.toString() }
+                .filter { it.startsWith("Отправить · ") }.toList()
+            assertEquals(listOf("Отправить · Отложу 1 600 ₽","Отправить · Своя сумма","Отправить · Не откладывать"),replies)
             dialogRoot.click("Закрыть")
+            frames(12)
             assertNull(ctx.forecastPrefs.getString(Period().budgetKey,null))
             open()
-            assertNotNull(dialogRoot.find("Отложу меньше"))
-            send("Отложу меньше")
+            assertNull(dialogRoot.find("Отложу меньше"))
+            send("Своя сумма")
             val input=dialogRoot.all().filterIsInstance<EditText>().first()
-            input.setText("1600")
+            input.setText("8001")
             dialogRoot.click("Ответить")
             assertNotNull(input.error)
             input.setText("1200")
@@ -297,43 +1241,67 @@ class ScreensTest {
             assertEquals("1200",ctx.forecastPrefs.getString(key+".savings",null))
             assertEquals("680",ctx.forecastPrefs.getString(key+".upcoming",null))
             capture(root,"daily-budget")
+            fun checkMode(name:String) {
+                val control=root.all().filterIsInstance<SwipePicker>().first()
+                assertEquals(listOf(name),control.all().filterIsInstance<TextView>().filter { it.isShown }.map { it.text.toString() }.toList())
+                assertEquals(2,control.all().filterIsInstance<android.widget.ImageView>().count { it.isShown })
+            }
+            checkMode("Балансирующий")
             val picker=root.find("Режим расходов · Балансирующий")!!
             Touch(root,picker).apply {
                 send(MotionEvent.ACTION_DOWN)
                 send(MotionEvent.ACTION_MOVE,dx=-100.dp)
+                val belt=(picker as ViewGroup).all().filterIsInstance<TextView>().filter { it.isShown }.toList()
+                assertEquals(2,belt.size)
+                assertTrue(belt.any { it.translationX<0f } && belt.any { it.translationX>0f })
+                capture(root,"assistant-scroll")
                 send(MotionEvent.ACTION_UP,dx=-100.dp)
                 finish()
             }
             assertNotNull(root.find("Режим расходов · Щедрый"))
             assertEquals("FREE",ctx.forecastPrefs.getString("mode",null))
+            fun screenY(view:View)=IntArray(2).also { view.getLocationInWindow(it) }[1]
+            val previousY=screenY(root.find("Режим расходов · Щедрый")!!)
             host.privacy.setHidden(true)
             await { frames(1); root.find("Показать суммы")!=null }
+            frames(10)
+            assertEquals(previousY,screenY(root.find("Режим расходов · Щедрый")!!))
+            checkMode("Щедрый")
             capture(root,"daily-budget-hidden")
             host.privacy.setHidden(false)
             await { frames(1); root.find("Скрыть суммы")!=null }
+            checkMode("Щедрый")
             open()
+            frames(105)
+            assertNotNull(dialogRoot.find("Мой выбор — Балансирующий"))
             fun checkActions() {
                 val actions=dialogRoot.all().mapNotNull { it.contentDescription?.toString() }
                     .filter { it.startsWith("Отправить · ") }.toList()
-                assertEquals(listOf("Отправить · Убрать","Отправить · Изменить"),actions)
+                assertEquals(listOf("Отправить · Убрать лимит","Отправить · Изменить лимит"),actions)
                 assertNull(dialogRoot.find("Назад"))
                 assertNull(dialogRoot.find("Дальше"))
             }
             checkActions()
             capture(dialogRoot,"budget-manage")
-            send("Изменить")
+            send("Изменить лимит")
+            assertNotNull(dialogRoot.find("Мой выбор — Балансирующий"))
+            assertNotNull(dialogRoot.find("Изменить лимит"))
+            capture(dialogRoot,"chat-change",bottom=true)
             send("Давай поподробнее")
             assertNotNull(dialogRoot.find("Отправить · Понятно, берём 60 730 ₽"))
             send("Понятно, берём 60 730 ₽")
             dialogRoot.click("Закрыть")
+            frames(12)
             assertEquals("14250",ctx.forecastPrefs.getString(key,null))
             open()
-            checkActions()
-            send("Изменить")
+            assertNotNull(dialogRoot.find("Мой выбор — Балансирующий"))
+            assertNotNull(dialogRoot.find("Изменить лимит"))
             send("Не откладывать — 0 ₽")
             send("Не планирую")
             send("Без запаса")
-            frames(45)
+            frames(70)
+            assertEquals(3,dialogRoot.all().filterIsInstance<TextView>().count { it.text.toString()=="Выбрать режим" })
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.endsWith("Кого выберете?") })
             capture(dialogRoot,"budget-offers")
             send("Начать заново")
             send("Своя сумма")
@@ -341,20 +1309,38 @@ class ScreensTest {
             dialogRoot.click("Ответить")
             frames()
             assertNull(dialogRoot.find("Отправить · Не откладывать — 0 ₽"))
-            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains(4250.toBigDecimal().chatRubles()) })
+            assertNotNull(dialogRoot.find("Отправить · Беру 5 625 ₽"))
             capture(dialogRoot,"budget-over")
-            send("Изменить сумму")
+            send("Давай план на 3 месяца")
+            frames(30)
+            val future=Period().after(1).budgetKey
+            assertNull(ctx.forecastPrefs.getString(future,null))
+            send("Оставить прежний лимит")
+            assertEquals("14250",ctx.forecastPrefs.getString(key,null))
+            assertNull(ctx.forecastPrefs.getString(future,null))
+            send("Обсудить ещё раз")
+            send("Своя сумма")
+            assertNotNull(dialogRoot.find("Калькулятор"))
+            send("Выбрать готовый ответ")
+            send("Давай план на 3 месяца")
+            frames(30)
+            send("Принять план")
+            assertEquals("5625",ctx.forecastPrefs.getString(future,null))
+            assertEquals("5250",ctx.forecastPrefs.getString(Period().after(3).budgetKey,null))
+            dialogRoot.click("Лимит — 5\u00a0250\u00a0₽")
+            dialogRoot.click("Редактировать")
+            frames()
             dialogRoot.all().filterIsInstance<EditText>().first().setText("6250")
             dialogRoot.click("Ответить")
             frames()
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.contains("ровно ваш лимит") })
             send("Оставить лимит")
-            await { frames(1); root.find("Как вернуться к плану")!=null }
+            await { frames(1); root.find("Лимит исчерпан")!=null }
             open()
             checkActions()
-            send("Убрать")
+            send("Убрать лимит")
             assertNull(ctx.forecastPrefs.getString(key,null))
-            await { frames(1); root.find("Задать лимит")!=null }
+            await { frames(1); root.find("Лимит")!=null }
         } finally {
             org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             controller.pause().stop().destroy()
@@ -378,6 +1364,236 @@ class ScreensTest {
             ui.idleFor(Duration.ofMillis(810))
         }
         fun finish() { ui.idleFor(Duration.ofMillis(360)) }
+    }
+
+    @Test fun financeCardsFoldDuringDragAndRestore() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val expense=db.categories().first { it.kind==Kind.EXPENSE }
+            repeat(4) { i -> db.saveSchedule(Schedule("Счёт $i",expense,100.toBigDecimal(),
+                java.time.LocalDate.now().plusDays(i+1L))) }
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { (root.find("Покупки")?.width ?: 0)>0 }
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+            val scroll=host.content.getChildAt(0) as ScrollView
+            fun waitFrames(ms:Int)=repeat(ms/10) { ui.idleFor(Duration.ofMillis(10)) }
+            fun y(v:View)=IntArray(2).also { v.getLocationOnScreen(it) }[1]
+            fun card(k:FinanceCard)=root.all().first { it.tag==k }
+            fun order()=root.all().mapNotNull { it.tag as? FinanceCard }.toList()
+            val expense=card(FinanceCard.EXPENSE)
+            val title=expense.find("Расходы")!!
+            val panel=card(FinanceCard.SCHEDULE)
+            fun center(grip:View) {
+                scroll.scrollBy(0,y(grip)-y(scroll)-270.dp)
+                waitFrames(80)
+            }
+            center(title)
+            val height=expense.height
+            val original=order()
+            fun lift(grip:View,source:View)=Touch(root,grip).apply {
+                hold()
+                assertSame(source,host.tileFocus?.source)
+            }
+            for(end in 0..2) {
+                val gesture=lift(title,expense)
+                assertEquals(height,expense.height)
+                gesture.send(MotionEvent.ACTION_MOVE,dy=-65.dp)
+                waitFrames(90)
+                assertTrue("fold "+expense.height+" / "+height,expense.height in 67.dp until height)
+                waitFrames(200)
+                assertEquals(66.dp,expense.height)
+                assertFalse(Kind.EXPENSE in host.collapsed)
+                if(end==0) capture(root,"finance-drag-folded")
+                when(end) {
+                    0 -> { gesture.send(MotionEvent.ACTION_MOVE); gesture.send(MotionEvent.ACTION_UP) }
+                    1 -> gesture.send(MotionEvent.ACTION_UP,dy=-900.dp)
+                    else -> gesture.send(MotionEvent.ACTION_CANCEL)
+                }
+                waitFrames(550)
+                assertNull(host.tileFocus)
+                assertEquals(original,order())
+                assertEquals(height,expense.height)
+            }
+            expense.click("Расходы")
+            waitFrames(310)
+            assertEquals(66.dp,expense.height)
+            lift(title,expense).apply {
+                send(MotionEvent.ACTION_MOVE,dy=-65.dp)
+                waitFrames(280)
+                send(MotionEvent.ACTION_UP)
+            }
+            waitFrames(550)
+            assertTrue(Kind.EXPENSE in host.collapsed)
+            assertEquals(66.dp,expense.height)
+            expense.click("Расходы")
+            waitFrames(300)
+            center(title)
+            // Release before the first frame. The full fold must still occur.
+            val dy=y(panel)+panel.height/2-y(title)-title.height/2
+            lift(title,expense).apply {
+                send(MotionEvent.ACTION_MOVE,dy=dy)
+                send(MotionEvent.ACTION_UP,dy=dy)
+            }
+            waitFrames(270)
+            assertEquals(66.dp,expense.height)
+            waitFrames(520)
+            assertEquals(height,expense.height)
+            assertEquals(original.moving(2,1),order())
+            assertEquals(order(),FinanceCards(host).visible(true))
+            root.click("Развернуть регулярные операции")
+            waitFrames(310)
+            val header=panel.find("Регулярные операции")!!
+            center(header)
+            val openHeight=panel.height
+            lift(header,panel).apply {
+                send(MotionEvent.ACTION_MOVE,dy=-45.dp)
+                waitFrames(300)
+                assertTrue(panel.height<openHeight)
+                send(MotionEvent.ACTION_UP)
+            }
+            waitFrames(570)
+            assertNotNull(root.find("Свернуть регулярные операции"))
+            assertEquals(openHeight,panel.height)
+            assertEquals(order(),FinanceCards(host).visible(true))
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun financeCardsMoveDownExpanded() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { (root.find("Покупки")?.width ?: 0)>0 }
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+            val scroll=host.content.getChildAt(0) as ScrollView
+            val expense=root.all().first { it.tag==FinanceCard.EXPENSE }
+            val title=expense.find("Расходы")!!
+            val openHeight=expense.height
+            val record=System.getenv("ROVNO_CAPTURE")=="1"
+            var frame=0
+            fun sample() {
+                repeat(4) { ui.idleFor(Duration.ofMillis(10)) }
+                if(record) capture(root,"drag-"+(frame++).toString().padStart(3,'0'),393,852)
+            }
+            scroll.scrollTo(0,10000)
+            repeat(3) { sample() }
+            Touch(root,title).apply {
+                hold()
+                repeat(6) { sample() }
+                for(i in 1..13) {
+                    send(MotionEvent.ACTION_MOVE,dy=(i*12).dp)
+                    sample()
+                }
+                assertEquals(66.dp,expense.height)
+                send(MotionEvent.ACTION_UP,dy=156.dp)
+                repeat(17) { sample() }
+            }
+            assertNull(host.tileFocus)
+            assertEquals(openHeight,expense.height)
+            assertEquals(FinanceCard.EXPENSE,FinanceCards(host).visible(true).last())
+            assertEquals(FinanceCard.EXPENSE,root.all().mapNotNull { it.tag as? FinanceCard }.last())
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun financeCardsMenuDragRenameAndRestore() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            fun card(k:FinanceCard)=root.all().firstOrNull { it.tag==k }
+            fun frames()=ui.idleFor(Duration.ofMillis(380))
+            fun y(v:View)=IntArray(2).also { v.getLocationOnScreen(it) }[1]
+            fun order()=root.all().mapNotNull { it.tag as? FinanceCard }.toList()
+            await { card(FinanceCard.GUIDE)?.width ?: 0 >0 }
+            val guide=card(FinanceCard.GUIDE)!!
+            val setup=guide.find("Лимит")!!
+            assertNull(guide.find("Ориентир на сегодня"))
+            assertTrue(guide.find("Обсудить прогноз")!!.left>setup.right)
+            capture(root,"finance-no-limit")
+            for(k in FinanceCard.entries) {
+                val v=card(k)!!
+                val scroll=host.content.getChildAt(0) as ScrollView
+                val grip=v.find(if(k==FinanceCard.GUIDE) "Лимит" else k.title)!!
+                scroll.scrollBy(0,y(grip)-y(scroll)-130.dp)
+                frames()
+                Touch(root,grip).apply {
+                    hold()
+                    send(MotionEvent.ACTION_UP)
+                    finish()
+                }
+                assertSame(k.name,v,host.tileFocus?.source)
+                assertTrue(root.find("Переименовать")!!.isShown)
+                assertTrue(root.find("Удалить")!!.isShown)
+                if(k==FinanceCard.EXPENSE) capture(root,"finance-card-menu")
+                root.click("Удалить")
+                assertNotNull(dialogRoot.find("Удалить карточку?"))
+                val name=if(k==FinanceCard.GUIDE) "Лимит" else k.title
+                assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { "«$name»" in it.text.toString() })
+                assertNotNull(dialogRoot.find("Да, продолжить"))
+                dialogRoot.click("Отмена")
+                frames()
+                assertSame(v,card(k))
+                assertEquals(FinanceCard.entries.toList(),FinanceCards(host).visible(true))
+            }
+            val scroll=host.content.getChildAt(0) as ScrollView
+            scroll.scrollTo(0,0)
+            frames()
+            val schedules=card(FinanceCard.SCHEDULE)!!
+            val delta=y(schedules)+schedules.height/2-y(setup)-setup.height/2
+            Touch(root,setup).apply {
+                hold()
+                send(MotionEvent.ACTION_MOVE,dy=delta)
+                send(MotionEvent.ACTION_UP,dy=delta)
+                finish()
+            }
+            val moved=listOf(FinanceCard.SCHEDULE,FinanceCard.GUIDE,FinanceCard.EXPENSE,FinanceCard.INCOME)
+            assertEquals(moved,order())
+            assertEquals(moved,FinanceCards(host).visible(true))
+            assertTrue(schedules.performLongClick())
+            frames()
+            root.click("Переименовать")
+            val input=dialogRoot.all().filterIsInstance<EditText>().first()
+            input.setText("   ")
+            dialogRoot.click("Сохранить")
+            assertNotNull(input.error)
+            input.setText("Мои платежи")
+            dialogRoot.click("Сохранить")
+            await { root.find("Мои платежи")!=null }
+            assertTrue(card(FinanceCard.SCHEDULE)!!.performLongClick())
+            frames()
+            root.click("Удалить")
+            assertNotNull(card(FinanceCard.SCHEDULE))
+            assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { "«Мои платежи»" in it.text.toString() })
+            frames()
+            capture(dialogRoot,"finance-card-confirm")
+            dialogRoot.click("Да, продолжить")
+            await { card(FinanceCard.SCHEDULE)==null }
+            assertNotNull(root.find("Покупки"))
+            root.click("Настройки")
+            await { root.find("Восстановить «Мои платежи»")!=null }
+            assertEquals("1f6cd.png" in root.context.assets.list("apple").orEmpty(),root.find("Apple")!=null)
+            root.click("Восстановить «Мои платежи»")
+            await { root.find("Восстановить «Мои платежи»")==null }
+            root.click("Финансы")
+            await { card(FinanceCard.SCHEDULE)!=null }
+            assertNotNull(root.find("Мои платежи"))
+            assertEquals(moved,order())
+            val restored=card(FinanceCard.GUIDE)!!
+            assertTrue(restored.performAccessibilityAction(R.id.tile_before,null))
+            frames()
+            assertEquals(FinanceCard.entries.toList(),order())
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun categoryTileMenuAndDrag() {
@@ -1083,7 +2299,7 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("30 000 ₽"))
         dialogRoot.click("Закрыть")
         root.click("Настройки")
-        await { root.find("Ровно · Версия 2.1.8")!=null }
+        await { root.find("Ровно · Версия ${BuildConfig.VERSION_NAME}")!=null }
         controller.pause().stop().destroy()
     }
 
@@ -1152,30 +2368,24 @@ class ScreensTest {
                 db.saveEntry(Entry(0,cats[listOf(0,1,5,3,2,4)[i]],value.toBigDecimal(),LocalDateTime.now()))
             }
         }
+        RuntimeEnvironment.getApplication().getSharedPreferences("MainActivity",0).edit().putBoolean("darkTheme",false).apply()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val host = controller.get()
         val root = host.findViewById<View>(android.R.id.content)
         await { root.find("Покупки") != null }
-        assertFalse(bankTheme)
+        assertTrue(darkTheme)
         assertNull(root.find("История операций"))
         root.click("Настройки")
-        await { root.find("Тёмная") != null }
+        await { root.find("Внешний вид")!=null }
+        assertNull(root.find("Светлая"))
+        assertNull(root.find("Тема приложения"))
         val settingsScroll = root.all().filterIsInstance<ScrollView>().first()
         settingsScroll.scrollTo(0, 360.dp)
         val position = settingsScroll.scrollY
         assertTrue(position > 0)
-        repeat(3) {
-            (root.find("Значки магазинов") as android.widget.Switch).performClick()
-            assertFalse(host.preferences.storeIcons)
-            root.click("Тёмная")
-            (root.find("Значки магазинов") as android.widget.Switch).performClick()
-            assertTrue(host.preferences.storeIcons)
-            root.click("Ровно")
-        }
-        ui.idle()
-        assertSame(settingsScroll, root.all().filterIsInstance<ScrollView>().first())
-        assertEquals(position, settingsScroll.scrollY)
+        assertTrue((root.find("Значки магазинов") as android.widget.Switch).isChecked)
         val apple = root.find("Apple")
+        assertEquals("1f6cd.png" in host.assets.list("apple").orEmpty(),apple!=null)
         if (apple != null) {
             root.click("Apple")
             assertTrue((apple.parent as View).isSelected)
@@ -1184,10 +2394,6 @@ class ScreensTest {
             root.click("Apple")
             assertTrue(host.styledEmoji("🛒", 32f) is android.text.Spanned)
         }
-        val old = root.find("Тёмная")
-        root.click("Тёмная")
-        await { root.find("Тёмная") !== old && root.find("Тёмная")?.isSelected == true }
-        root.all().filterIsInstance<ScrollView>().first().scrollTo(0, 360.dp)
         capture(root,"bank-theme")
         root.click("Финансы")
         await { root.find("Покупки") != null }
@@ -1196,6 +2402,8 @@ class ScreensTest {
         await { root.all().any { it is Ring } }
         assertNull(root.find("История операций"))
         capture(root,"bank-analytics")
+        val caption=root.find("Баланс за месяц") as TextView
+        assertEquals(android.view.Gravity.START,caption.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
         val scroll = root.all().filterIsInstance<ScrollView>().first()
         scroll.scrollTo(0, 330.dp)
         capture(root,"bank-ring")
@@ -1204,10 +2412,9 @@ class ScreensTest {
         capture(root,"bank-history")
         controller.pause().stop().destroy()
         val next = Robolectric.buildActivity(MainActivity::class.java).setup()
-        assertTrue(bankTheme)
+        assertTrue(darkTheme)
         assertEquals(apple != null, Appearance.apple)
-        next.get().applyAppearance(false)
-        assertFalse(bankTheme)
+        assertTrue(darkTheme)
         next.pause().stop().destroy()
     }
 
@@ -1663,7 +2870,7 @@ class ScreensTest {
         fail("UI timeout")
     }
 
-    private fun capture(view: View, name: String, widthDp:Int=393, heightDp:Int=812) {
+    private fun capture(view: View, name: String, widthDp:Int=393, heightDp:Int=812,bottom:Boolean=false) {
         ui.idle()
         val w = widthDp.dp
         val h = heightDp.dp
@@ -1672,6 +2879,7 @@ class ScreensTest {
             View.MeasureSpec.makeMeasureSpec(h, mode))
         val height = view.measuredHeight
         view.layout(0, 0, w, height)
+        if(bottom) view.all().filterIsInstance<ScrollView>().first().run { scrollTo(0,getChildAt(0).height) }
         val image = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(image))
         val file = File("build/screens/$name.png")
@@ -1908,8 +3116,8 @@ class ScreensTest {
         val host = controller.get()
         val root = host.findViewById<View>(android.R.id.content)
         fun panel() = root.all().filterIsInstance<BalancePanel>().firstOrNull()
-        await { panel()?.style == BalanceStyle.BLACK }
-        assertNotNull(root.find("•• 1234"))
+        await { panel()?.style == BalanceStyle.GRAPHITE }
+        assertNotNull(root.find("•••• 1234"))
         assertNull(root.find("Без плана"))
         assertNotNull(root.find("3 000 ₽"))
         assertNotNull(root.find("160 694.71 ₽"))
@@ -1931,13 +3139,14 @@ class ScreensTest {
         dialogRoot.click("Сбербанк  •• 2575")
         await { host.preferences.defaultCard?.bank == "Сбербанк" }
         root.click("Финансы")
-        await { panel()?.style == BalanceStyle.SILVER }
-        assertNotNull(root.find("•• 2575"))
+        await { panel()?.style == BalanceStyle.GRAPHITE }
+        assertNotNull(root.find("•••• 2575"))
         assertNotNull(root.find("160 694.71 ₽"))
         capture(root, "sber-card")
         val monthlyHeight = panel()!!.height
+        val monthPanel=panel()
         root.click("Год")
-        await { panel()?.style == BalanceStyle.BLUE }
+        await { panel()!==monthPanel && panel()?.style == BalanceStyle.GRAPHITE }
         assertNull(root.find("🍔")!!.background)
         capture(root, "year-empty")
         assertEquals(monthlyHeight, panel()!!.height)
@@ -2923,7 +4132,7 @@ class ScreensTest {
         val y=pos[1]
         repeat(2) {
             (income.parent as View).performClick()
-            ui.idleFor(Duration.ofMillis(120))
+            ui.idleFor(Duration.ofMillis(330))
             assertEquals(before,scroll.scrollY)
             assertSame(scroll,root.all().filterIsInstance<ScrollView>().first())
             income.getLocationOnScreen(pos)

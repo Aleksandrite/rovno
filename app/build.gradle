@@ -19,8 +19,8 @@ android {
         minSdk 26
         targetSdk 35
         buildConfigField 'String', 'RECEIVER_URL', groovy.json.JsonOutput.toJson(receiverUrl)
-        versionCode 36
-        versionName '2.1.8'
+        versionCode 48
+        versionName '2.2.10'
         manifestPlaceholders = [appLabel: 'Ровно']
     }
 
@@ -49,6 +49,7 @@ android {
 }
 
 dependencies {
+    implementation files(rootProject.tasks.named('verifiedLimits'))
     implementation files('libs/tesseract4android-4.9.0.aar', 'libs/core-3.5.3.jar', 'libs/annotation-1.3.0.jar')
     implementation files('libs/exifinterface-1.4.1.aar')
     implementation files('libs/onnxruntime-android-1.20.0.aar')

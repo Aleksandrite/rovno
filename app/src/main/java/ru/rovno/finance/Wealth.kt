@@ -51,7 +51,7 @@ internal class BalanceFrame(context:Context,private val card:View,val level:Deco
     private val art=WealthArt()
     private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
     init {
-        addView(card,LayoutParams(fill,wrap).apply { setMargins(14.dp,if(level>=Decoration.COINS) 26.dp else 14.dp,14.dp,12.dp) })
+        addView(card,LayoutParams(fill,wrap).apply { setMargins(14.dp,26.dp,14.dp,12.dp) })
     }
 
     override fun dispatchDraw(canvas:Canvas) {

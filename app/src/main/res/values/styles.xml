@@ -1,12 +1,21 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#80AEFF</item>
-        <item name="android:colorBackground">#0E121C</item>
-        <item name="android:windowBackground">#0E121C</item>
-        <item name="android:statusBarColor">#111A2B</item>
-        <item name="android:navigationBarColor">#0E121C</item>
+        <item name="android:colorAccent">#619EFF</item>
+        <item name="android:colorBackground">#121212</item>
+        <item name="android:windowBackground">#121212</item>
+        <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#121212</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="LightAppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#175FBE</item>
+        <item name="android:colorBackground">#F2F3F6</item>
+        <item name="android:windowBackground">#F2F3F6</item>
+        <item name="android:statusBarColor">#F2F3F6</item>
+        <item name="android:navigationBarColor">#F2F3F6</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
     <color name="icon_bg">#275FDA</color>
 </resources>

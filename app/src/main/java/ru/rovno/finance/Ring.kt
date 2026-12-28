@@ -27,12 +27,10 @@ internal class Ring(context: Context, private val slices: List<Slice>) : View(co
         brush.style = Paint.Style.STROKE
         for (slice in slices) {
             val sweep = slice.fraction * 360f
-            if (bankTheme) {
-                for (i in 1..5) {
-                    brush.strokeWidth = band + i * 5.dp
-                    brush.color = tint(slice.color, 6)
-                    canvas.drawArc(rect, angle, sweep, false, brush)
-                }
+            for (i in 1..5) {
+                brush.strokeWidth = band + i * 5.dp
+                brush.color = tint(slice.color, 6)
+                canvas.drawArc(rect, angle, sweep, false, brush)
             }
             brush.strokeWidth = band
             brush.color = slice.color

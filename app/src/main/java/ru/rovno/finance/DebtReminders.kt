@@ -40,7 +40,8 @@ internal object DebtReminders {
         val due=debts.filter { it.borrowed && !it.closed && it.due?.isAfter(today)==true }
         val times=due.map { it.due!!.minusDays(1).atTime(9,0).atZone(now.zone) }
         val next=times.filter { it>now }.minOrNull()
-        val ids=due.filter { it.due==today.plusDays(1) }.map { it.first.id.toString() }.sorted()
+        val tomorrow=due.filter { it.due==today.plusDays(1) }
+        val ids=tomorrow.map { it.first.id.toString() }.sorted()
         val key=if(ids.isEmpty() || now.hour<9) "" else "$today/${ids.joinToString()}"
         val previous=context.alerts.getString("shown","")
         if(key.isEmpty() && !previous.isNullOrEmpty()) {
@@ -62,7 +63,7 @@ internal object DebtReminders {
         val open=PendingIntent.getActivity(context,ALERT,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val alert=Notification.Builder(context,CHANNEL)
             .setSmallIcon(R.drawable.ic_bell)
-            .setContentTitle(if(ids.size==1) "Завтра нужно вернуть долг" else "Завтра нужно вернуть долги")
+            .setContentTitle(if(tomorrow.groupDebts().size==1) "Завтра нужно вернуть долг" else "Завтра нужно вернуть долги")
             .setContentText("Откройте «Долги», чтобы проверить срок и остаток.")
             .setContentIntent(open).setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)

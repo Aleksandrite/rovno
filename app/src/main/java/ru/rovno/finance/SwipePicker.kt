@@ -6,7 +6,7 @@ import android.widget.FrameLayout
 
 internal class SwipePicker(
     host:MainActivity, initial:Int, private val caption:String, private val titles:List<String>,
-    private val pages:List<View>, private val transform:(View,Float)->Unit={ _,_ -> },
+    private val pages:List<View>, private val inset:Int=0,
     private val changed:(Int)->Unit={}
 ):FrameLayout(host) {
     var selectedIndex=initial
@@ -17,7 +17,7 @@ internal class SwipePicker(
     private var pressedX=0f
     private var tapped=true
     private var settling:android.animation.ValueAnimator?=null
-    private val stride get() = (track.width*.425f).coerceAtLeast(1f)
+    private val stride get() = (if(inset==0) track.width*.425f else (track.width-2*inset).toFloat()).coerceAtLeast(1f)
 
     private fun position(distance:Float) {
         shift=distance
@@ -29,7 +29,7 @@ internal class SwipePicker(
             page.alpha=1f-.57f*away
             page.scaleX=1f-.22f*away
             page.scaleY=page.scaleX
-            transform(page,away)
+            if(inset>0) page.visibility=if(away>=1f) INVISIBLE else VISIBLE
             page.isSelected=index==selectedIndex
             page.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
@@ -41,7 +41,7 @@ internal class SwipePicker(
         track.contentDescription="$caption · "+titles[selectedIndex]
         position(shift+step*stride)
         settling=android.animation.ValueAnimator.ofFloat(shift,0f).apply {
-            duration=185
+            duration=if(inset==0) 185L else 245L
             addUpdateListener { position(it.animatedValue as Float) }
             start()
         }
@@ -57,6 +57,9 @@ internal class SwipePicker(
     }
 
     init {
+        // The middle strip clips sliding titles before they reach the fixed side icons.
+        track.setPadding(inset,0,inset,0)
+        track.clipToPadding=true
         pages.forEach { track.addView(it,LayoutParams(fill,fill)) }
         background=shape(field,18)
         clipToOutline=true

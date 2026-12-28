@@ -83,43 +83,46 @@ private fun MainActivity.periodSheet() {
     sheet.show()
 }
 
+private const val BANK_CARD_STYLES=false
+
 fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: String, card: Card? = null): View {
-    val look = when (card?.bank?.let(::bankLogo)) {
+    val look = if(!BANK_CARD_STYLES) BalanceStyle.GRAPHITE else when (card?.bank?.let(::bankLogo)) {
         R.drawable.bank_tbank -> BalanceStyle.BLACK
         R.drawable.bank_sber -> BalanceStyle.SILVER
-        else -> BalanceStyle.BLUE
+        else -> BalanceStyle.GRAPHITE
     }
     return BalancePanel(this, look).apply {
-        pad(18, 17)
+        val graphite=look==BalanceStyle.GRAPHITE
+        if(graphite) pad(16,16) else pad(18,17)
         val top = put(row().apply { minimumHeight = 40.dp })
-        val silver = look == BalanceStyle.SILVER
-        val black = look == BalanceStyle.BLACK
-        if (page == Page.HOME) top.put(roundButton(R.drawable.ic_history, "История", { go(Page.HISTORY) }, ink, tint(ink, 28)), 40.dp, 40.dp)
-        top.put(figure(caption, 15, if (bankTheme || black || silver) ink else 0xffd0e2ff.toInt()).apply { maxLines = 1 },
+        val foreground = if(graphite) ink else android.graphics.Color.WHITE
+        val rule = tint(foreground,if(graphite) 24 else 51)
+        if (page == Page.HOME) top.put(roundButton(R.drawable.ic_history, "История", { go(Page.HISTORY) }, foreground, tint(foreground, 28)), 40.dp, 40.dp)
+        top.put(figure(caption, 15, foreground, if(graphite && page==Page.HOME) Gravity.CENTER else Gravity.START).apply { maxLines = 1 },
             0, wrap, 1f, left = if (page == Page.HOME) 8 else 0)
-        top.put(privacy.eye(), 40.dp, 40.dp, left = 5)
+        top.put(privacy.eye(foreground), 40.dp, 40.dp, left = 5)
         val value = put(row(), top = 8)
-        value.minimumHeight = label("", 35, ink, true).lineHeight
-        value.put(figure(amountText(amount), 35).apply { maxLines = 1 }, 0, wrap, 1f)
-        if (!privacy.hidden && (black || silver) && !card?.digits.isNullOrEmpty()) {
-            value.put(label("•• ${card!!.digits.takeLast(4)}", 15, ink, true).apply {
+        value.minimumHeight = label("", 35, foreground, true).lineHeight
+        value.put(figure(amountText(amount), if(graphite) 32 else 35,foreground).apply { maxLines = 1 }, 0, wrap, 1f)
+        if (!privacy.hidden && !card?.digits.isNullOrEmpty()) {
+            value.put(label((if(graphite) "•••• " else "•• ")+card!!.digits.takeLast(4), if(graphite) 14 else 15, foreground).apply {
                 letterSpacing = 0.06f
             }, wrap, left = 8)
         }
-        divider(18)
+        put(View(context).apply { setBackgroundColor(rule) },fill,1.dp,top=if(graphite) 16 else 18)
         val split = put(row(), top = 16)
         fun metric(kind: Kind, subtotal: BigDecimal) {
             val box = split.put(column(), 0, wrap, 1f)
             val heading = box.put(row())
             val incoming = kind == Kind.INCOME
-            val color = if (bankTheme) kind.color else if (silver) ink else if (incoming) 0xff88ffcf.toInt() else 0xffffb5a9.toInt()
+            val color = if(graphite) kind.color else if(incoming) 0xff36e777.toInt() else foreground
             heading.put(icon(if (incoming) R.drawable.ic_in else R.drawable.ic_out,
                 color, 16, 24, tint(color, 35)), 24.dp, 24.dp)
-            heading.put(label(kind.title, 14, if (bankTheme || black || silver) ink else 0xffdeebff.toInt()), wrap, left = 7)
-            box.put(figure(amountText(subtotal), 18), top = 5)
+            heading.put(label(kind.title, 14, foreground), wrap, left = 7)
+            box.put(figure(amountText(subtotal), if(graphite) 19 else 18,foreground).single(), top = 5)
         }
         metric(Kind.INCOME, totals.income)
-        split.put(View(context).apply { setBackgroundColor(0x33ffffff) }, 1.dp, 40.dp)
+        split.put(View(context).apply { setBackgroundColor(rule) }, 1.dp, 40.dp)
         split.put(View(context), 18.dp, 1.dp)
         metric(Kind.EXPENSE, totals.expense)
     }
@@ -129,28 +132,40 @@ internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:F
     val pageContent = this
     val caption = if (period.yearMode) "Баланс на конец года" else "Баланс на конец месяца"
     val balance=report.closing.balance
-    val card=balancePanel(report.selected,balance,caption,if(period.yearMode) null else preferences.defaultCard)
+    val card=balancePanel(report.selected,balance,caption,preferences.defaultCard)
     clipToPadding=false
     val level=decoration(balance,showDecor,privacy.hidden)
     if(level>=Decoration.COINS) background=FinancePattern(this,level)
     val frame=put(BalanceFrame(context,card,level))
     (frame.layoutParams as LinearLayout.LayoutParams).setMargins(-14.dp,0,-14.dp,-12.dp)
-    if(forecast!=null) put(forecastPanel(forecast),top=14)
-    put(schedulePanel(rules), top = 14)
-    for (kind in Kind.budget) {
+    val cards=FinanceCards(this@home)
+    val visible=cards.visible(forecast!=null)
+    val arrangement=cards.group(visible)
+    for (block in visible) {
+        if(block==FinanceCard.GUIDE) {
+            val guide=requireNotNull(forecast)
+            cards.bind(arrangement,block,put(forecastPanel(guide),top=14),defaultTitle=guide.guideTitle(privacy.hidden))
+            continue
+        }
+        if(block==FinanceCard.SCHEDULE) {
+            cards.bind(arrangement,block,put(schedulePanel(rules),top=14))
+            continue
+        }
+        val kind=requireNotNull(block.kind)
         val group = put(panel().apply { pad(9, 12) }, top = 14)
         val section = group.put(row().apply { pad(5, 0) })
         val fold = section.put(row().apply {
             minimumHeight = 42.dp
         }, 0, wrap, 1f)
-        fold.put(label(kind.title, 20, ink, true), wrap, left = 4)
-        val arrow = fold.put(icon(R.drawable.ic_down, muted, 20).apply {
-            rotation = if (kind in collapsed) -90f else 0f
-        }, 20.dp, 20.dp, left = 4)
+        cards.bind(arrangement,block,group,fold)
+        fold.put(label(cards.title(block),20,ink,true).apply {
+            maxWidth=(resources.configuration.screenWidthDp-168).coerceAtLeast(100).dp
+            single()
+        },wrap,left=4)
+        val arrow = fold.put(icon(R.drawable.ic_down, muted, 20),20.dp,20.dp,left=4)
         section.put(roundButton(R.drawable.ic_add, "Добавить категорию • ${kind.title}",
             { categoryEditor(kind) }), 40.dp, 40.dp)
-        val grid = group.put(column().apply { clipChildren=false })
-        grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
+        val grid=group.put(CategoryGrid(context,arrow,kind !in collapsed))
         fold.tap {
             // Keep the header under the finger when the last rows disappear.
             (pageContent.parent as? View)?.let { container ->
@@ -158,8 +173,7 @@ internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:F
                 container.minimumHeight = scroll.height + scroll.scrollY
             }
             if (!collapsed.add(kind)) collapsed.remove(kind)
-            grid.visibility = if (kind in collapsed) View.GONE else View.VISIBLE
-            arrow.rotation = if (kind in collapsed) -90f else 0f
+            grid.setExpanded(kind !in collapsed)
         }
 
         val categories = report.categories.filter { it.kind == kind && !it.archived }

@@ -16,9 +16,9 @@ private fun MainActivity.paymentIcon(title:String, category:Category, size:Int):
     val key=title.subKey()
     val (res,color)=when {
         "интернет" in key || "wi-fi" in key -> R.drawable.ic_wifi to blue
-        "музык" in key || "spotify" in key -> R.drawable.ic_music to 0xffc7a6ff.toInt()
+        "музык" in key || "spotify" in key -> R.drawable.ic_music to if(darkTheme) 0xffc7a6ff.toInt() else 0xff7143aa.toInt()
         category.isMobile() || "связь" in key || "телефон" in key || "мобильн" in key -> R.drawable.ic_mobile to green
-        "аренд" in key || "квартир" in key -> R.drawable.ic_rent to 0xffc7a6ff.toInt()
+        "аренд" in key || "квартир" in key -> R.drawable.ic_rent to if(darkTheme) 0xffc7a6ff.toInt() else 0xff7143aa.toInt()
         "фитнес" in key -> R.drawable.ic_goal to green
         else -> return label(category.icon,size*2/3,ink,false,Gravity.CENTER)
     }
@@ -69,7 +69,7 @@ internal fun MainActivity.schedulePanel(rules:List<Schedule>) = panel().apply {
     val title=header.put(row().apply {
         minimumHeight=42.dp
     },0,wrap,1f)
-    title.put(figure("Регулярные операции",18).single(),0,wrap,1f)
+    title.put(figure(FinanceCards(this@schedulePanel).title(FinanceCard.SCHEDULE),18).single(),0,wrap,1f)
     if(active.size!=1) header.put(roundButton(R.drawable.ic_add,"Добавить регулярную операцию",
         { addSchedule() }),40.dp,40.dp,left=8)
     when(active.size) {

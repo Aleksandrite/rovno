@@ -60,3 +60,15 @@ internal fun View.pullHandle(begin:()->Unit, move:(Float)->Unit, release:(Float,
         true
     }
 }
+
+// Cubic Hermite curve. Match finger velocity on release and reach the bottom at rest.
+// Restrict the initial slope to the monotone range so fast flings cannot overshoot.
+internal fun ValueAnimator.followRelease(pixels:Float,speed:Float) {
+    if(pixels<=0f) return
+    val velocity=speed.coerceAtLeast(0f)
+    if(velocity>0f) duration=minOf(duration,(2700f*pixels/velocity).toLong().coerceAtLeast(32))
+    val slope=(velocity*duration/(1000f*pixels)).coerceAtMost(3f)
+    interpolator=android.animation.TimeInterpolator { t ->
+        t*(slope*(1f-t)*(1f-t)+t*(3f-2f*t))
+    }
+}

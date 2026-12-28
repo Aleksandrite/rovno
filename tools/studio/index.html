@@ -1,0 +1,83 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ровно · Студия</title><link rel="stylesheet" href="/ui.css"><script defer src="/limits.js"></script><script defer src="/ui.js"></script>
+</head><body>
+<header>
+ <div class="brand"><b><svg viewBox="0 0 32 32"><path d="M7 12h18M7 20h18" stroke="white" stroke-width="4" stroke-linecap="round"/></svg></b>Ровно <span>Студия</span></div>
+ <nav><button data-tab="script" data-icon="chat" class="active">Сценарий</button><button data-tab="motion" data-icon="speed">Анимации</button><button data-tab="limits" data-icon="balance">Лимит средств</button><button data-tab="build" data-icon="box">Сборка APK</button></nav>
+ <div class="actions"><span id="state">Загрузка…</span><button class="primary" data-icon="save" id="save">Сохранить</button></div>
+</header>
+<div id="error" role="alert" hidden></div>
+<main id="script">
+ <aside>
+  <div class="search"><i data-icon="search"></i><input id="query" type="search" placeholder="Поиск по тексту" aria-label="Поиск по тексту"></div>
+  <select id="who" aria-label="Автор"><option value="">Все участники</option></select>
+  <h4>Ветки диалога</h4><div id="groups"></div>
+  <div id="filters"></div>
+ </aside>
+ <section class="canvas" id="scroll"><div class="title"><div><h1 id="heading"></h1><p id="subtitle"></p></div><div class="actions">
+  <button class="primary" id="addMessage">+ Добавить сообщение</button><button class="square" title="Отменить" id="undo" data-icon="undo"></button><button class="square" title="Повторить" id="redo" data-icon="redo"></button>
+ </div></div><div id="cards"></div></section>
+</main>
+<main id="motion" hidden><section class="canvas">
+ <div class="title"><div><h1>Анимации чата</h1><p>Задайте длительность каждого действия в миллисекундах.</p></div></div>
+ <div class="card"><div class="title"><b>Темп</b><div class="actions" id="presets"></div></div><div id="sliders"></div></div>
+</section></main>
+<div id="preview">
+ <div class="title"><b>Предпросмотр</b><button id="play" data-icon="play">Запустить</button></div>
+ <div id="phone"><div class="phoneTop"><span data-icon="eye"></span><div>Строим бюджет 🧱<small id="people">4 участника</small></div><span data-icon="close"></span></div><div id="chat"></div></div>
+ <p id="sample">Пример на условных данных</p>
+</div>
+<main id="limits" hidden>
+<section class="canvas" id="limitScroll">
+ <div class="title"><div><h1>Лимит средств</h1><p>Карточка прогноза и советы трёх помощников</p></div><b class="tag">Контракт v1</b></div>
+ <div class="subnav"><button data-pane="copy">Карточка</button><button data-pane="methods" class="active">Методы Kotlin</button><button data-pane="docs">Справочник</button></div>
+ <div id="copy" hidden><div class="card">
+   <h3>Отображение суммы</h3><div class="formatRow">
+    <label>Единицы<input id="unit" maxlength="12"></label>
+    <label>Дробная часть<select id="format"><option value="auto">До двух знаков</option><option value="0">Целое</option><option value="1">Один знак</option><option value="2">Два знака</option></select></label>
+    <label>Разделитель<select id="separator"><option value=".">Точка</option><option value=",">Запятая</option></select></label>
+   </div><label><input id="group" type="checkbox"> Разделять тысячи пробелом</label>
+ </div><div class="card"><div class="title"><h3>Тексты карточки</h3><button data-icon="restore" id="resetCopy">Исходные тексты</button></div>
+ <p>Поставьте курсор в нужное поле и нажмите на переменную для вставки.</p><div id="chips" class="foot"></div><div id="texts"></div></div></div>
+ <div id="methods"><div class="card">
+  <div class="fields"><label>Расчёт<select id="slot"></select></label><label>Привязанный метод<select id="fn"></select></label>
+  <button id="newFn" class="square">+ Метод</button><button id="dropFn" title="Удалить метод" class="square" data-icon="trash"></button></div>
+  <p id="methodHelp"></p>
+  <div class="codeBox"><div id="sig"></div><div class="codeRow"><div id="numbers"></div><textarea spellcheck="false" id="source" aria-label="Тело функции Kotlin" wrap="off"></textarea></div><div>}</div></div>
+  <div class="title"><small id="sourceNote"></small><button id="resetFn" data-icon="restore">Восстановить</button></div>
+  <p>Вводите тело функции с <code>return</code>. Доступны числовые операции, сравнения, <code>if</code>, <code>when</code>, локальные <code>val</code> и <code>var</code>, <code>minOf</code>, <code>maxOf</code>, <code>abs</code>, <code>sqrt</code>, <code>ceil</code>, <code>floor</code> и <code>coerceIn</code>.</p>
+  <p>Без циклов, рекурсии, строк, доступа к файлам, сети, БД и рефлексии. В приложении при сбое или ожидании дольше 30 мс используется штатный расчёт.</p>
+ </div><div id="inlineDocs"></div></div>
+ <div id="docs" hidden></div>
+</section>
+<section id="sandbox">
+ <div class="title"><h3>Предпросмотр</h3><button id="toggleInfo" class="square">ⓘ Пояснение</button></div>
+ <div class="limitPreview"><b id="headingDemo"></b><strong id="totalDemo">—</strong><div id="captionDemo"></div><div id="adviceDemo"></div><div id="infoDemo" hidden></div></div>
+ <div class="card testing"><div class="title"><b>Тестовые данные</b><button id="exampleData" data-icon="restore">Сбросить</button></div>
+ <div id="testInputs"></div><p>Лимит 0 означает отсутствие лимита. Для истории используем одинаковые дневные расходы.</p>
+ <button class="primary" data-icon="play" id="check">Проверить и рассчитать</button>
+ <div id="outcome" role="status">Запустите Kotlin на тестовых данных</div>
+ </div>
+</section></main>
+<main id="build" hidden><section class="canvas">
+ <div class="title"><div><h1>Сборка APK</h1><p>Студия сохранит сценарий и версию в проекте перед сборкой.</p></div></div>
+ <div class="buildgrid">
+ <div class="card">
+   <h3>Параметры сборки</h3>
+   <div class="fields"><label>Версия<input id="version" maxlength="60" placeholder="2.2.4"></label><label>Код версии <small>versionCode</small><span class="code"><input type="number" min="1" max="2100000000" id="code"><button id="plus">+1</button></span></label></div>
+   <div id="versionHint"></div>
+   <label>Тип сборки<select id="kind"><option value="parallel">Тестовая · Ровно Тест</option><option value="release">Релиз · с подписью</option></select></label>
+   <p id="kindHint"></p>
+   <label class="inline"><input type="checkbox" id="offline"> Gradle без сети <small>если зависимости уже загружены</small></label>
+   <button id="run" class="primary" data-icon="box">Собрать APK</button>
+ </div>
+ <div class="card"><h3>Окружение</h3><div id="checks"></div>
+ <p>Для релиза положите файлы <code>rovno.p12</code> и <code>password.txt</code> в папку <code>signing</code> в корне проекта. Обновите страницу после настройки.</p>
+ <p>Для обновления приложения используйте прежний ключ и увеличьте код версии.</p>
+ </div></div>
+ <div class="title logTitle"><h3 id="progress">Журнал Gradle</h3><button data-icon="folder" id="folder">Папка с APK</button></div>
+ <pre id="log">Ожидание запуска</pre>
+</section></main>
+<div id="toast" role="status" hidden></div>
+</body></html>

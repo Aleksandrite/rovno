@@ -7,21 +7,54 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.method.DigitsKeyListener
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
 
-class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false) {
-    private val dialog = Dialog(host, android.R.style.Theme_Material_Dialog_NoActionBar)
+class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false, private val slideMs:Long=310L) {
+    private var closing=false
+    internal var onClosing:(()->Unit)?=null
+    internal var dismissAction:(()->Unit)?=null
+    internal val content:FrameLayout get()=requireNotNull(dialog.findViewById(android.R.id.content))
+    private val dialog:Dialog = object:Dialog(host, when {
+        fullPage && darkTheme -> android.R.style.Theme_Material_NoActionBar
+        fullPage -> android.R.style.Theme_Material_Light_NoActionBar
+        darkTheme -> android.R.style.Theme_Material_Dialog_NoActionBar
+        else -> android.R.style.Theme_Material_Light_Dialog_NoActionBar
+    }) {
+        override fun cancel() {
+            dismissAction?.let { it(); return }
+            dismissDown()
+        }
+
+        override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+            if(closing) return true
+            if(busy || dismissAction!=null) return super.dispatchTouchEvent(event)
+            return pull.dispatch(event) { super.dispatchTouchEvent(it) }
+        }
+    }
+    private lateinit var pull:SheetPull
+    private var slide:android.animation.ValueAnimator?=null
+    val subtitleView=subtitle?.let { host.label(it,14,muted,false,Gravity.CENTER) }
     val heading = host.label(title, 21, ink, true)
     val body = host.column().apply {
         setPadding(20.dp, 10.dp, 20.dp, 24.dp)
         isFocusableInTouchMode = true
     }
+    internal var onHistoryScroll:(()->Unit)?=null
     internal var privacyChanged:(()->Unit)?=null
     private val chrome=host.column()
     private var followBottom=false
-    internal fun scrollToLatest() { followBottom=true; body.requestLayout() }
+    private var smoothFollow=false
+    private var readingHistory=false
+    internal fun scrollToLatest(smooth:Boolean=false) {
+        if(smooth && readingHistory) return
+        if(!smooth) readingHistory=false
+        followBottom=true
+        smoothFollow=smooth
+        body.requestLayout()
+    }
     internal val leading=FrameLayout(host)
     private var busy = false
     private var dismissed: (() -> Unit)? = null
@@ -32,7 +65,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
                 cornerRadii = floatArrayOf(24.dp.toFloat(),24.dp.toFloat(),24.dp.toFloat(),24.dp.toFloat(),0f,0f,0f,0f)
             }
         }
-        if(!fullPage) chrome.put(View(host).apply { background = shape(0x557c8baa, 4) },
+        chrome.put(View(host).apply { background = shape(0x557c8baa, 4) },
             38.dp, 4.dp, top = 10, align = Gravity.CENTER_HORIZONTAL)
         val head = chrome.put(host.row().apply { pad(18, 8) })
         if(subtitle==null) head.put(heading, 0, wrap, 1f)
@@ -41,16 +74,18 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             val titles=head.put(host.column(),0,wrap,1f,left=8)
             heading.gravity=Gravity.CENTER
             titles.put(heading)
-            titles.put(host.label(subtitle,14,muted,false,Gravity.CENTER),top=3)
+            titles.put(requireNotNull(subtitleView),top=3)
         }
-        head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { close() }, muted), 40.dp, 40.dp, left = 8)
+        head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { dismissDown() }, muted), 40.dp, 40.dp, left = 8)
         if(fullPage) chrome.divider()
         val scroll=object:ScrollView(host) {
             override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
                 super.onLayout(changed,l,t,r,b)
                 if(followBottom) {
                     followBottom=false
-                    scrollTo(0,body.height)
+                    if(smoothFollow && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                        smoothScrollTo(0,body.height)
+                    } else scrollTo(0,body.height)
                 }
             }
         }.apply {
@@ -58,20 +93,74 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             addView(body, fill, wrap)
         }
         if(fullPage) {
-            chrome.put(scroll,fill,0,1f)
+            val stack=FrameLayout(host)
+            chrome.put(stack,fill,0,1f)
+            stack.addView(scroll,fill,fill)
+            val down=host.roundButton(R.drawable.ic_down,"К последнему сообщению",{
+                readingHistory=false
+                scrollToLatest(smooth=true)
+            },ink,field).apply {
+                elevation=5.dp.toFloat()
+                alpha=0f
+                visibility=View.GONE
+            }
+            stack.addView(down,FrameLayout.LayoutParams(46.dp,46.dp,Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0,0,14.dp,16.dp)
+            })
+            fun updateArrow(up:Boolean) {
+                if(!scroll.canScrollVertically(1)) readingHistory=false
+                else if(up) { readingHistory=true; followBottom=false }
+                if(readingHistory==down.isSelected) return
+                down.isSelected=readingHistory
+                down.animate().cancel()
+                if(readingHistory) down.visibility=View.VISIBLE
+                down.animate().alpha(if(readingHistory) 1f else 0f).setDuration(Chat.selectMs)
+                    .withEndAction { if(!readingHistory) down.visibility=View.GONE }.start()
+            }
+            scroll.setOnScrollChangeListener { _,_,y,_,old ->
+                // Relayout after a reply can clamp scrollY temporarily. It is not a swipe.
+                if(!scroll.isInLayout && !followBottom) {
+                    val reading=readingHistory || y<old
+                    updateArrow(y<old)
+                    if(reading) onHistoryScroll?.invoke()
+                }
+            }
+            body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> updateArrow(false) }
         } else chrome.put(scroll)
+        pull=SheetPull(chrome,scroll,{
+            stopSlide()
+            chrome.translationY
+        },::place) { close,speed ->
+            if(close) dismissDown(speed) else animateTo(0f)
+        }
         dialog.setOnDismissListener {
             host.access.sheets.remove(this)
             dismissed?.invoke()
         }
         dialog.setContentView(chrome)
-        dialog.setCanceledOnTouchOutside(true)
+        dialog.setCanceledOnTouchOutside(!fullPage)
         dialog.window!!.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
+            setWindowAnimations(0)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.60f)
             if(fullPage) {
-                setWindowAnimations(0)
+                addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                statusBarColor=surface
+                navigationBarColor=surface
+                themeBars()
+                if(android.os.Build.VERSION.SDK_INT>=30) {
+                    setDecorFitsSystemWindows(false)
+                    isStatusBarContrastEnforced=false
+                    isNavigationBarContrastEnforced=false
+                    chrome.setOnApplyWindowInsetsListener { view, insets ->
+                        val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars() or
+                            android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime())
+                        view.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+                        insets
+                    }
+                }
                 setLayout(fill,fill)
             }
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -94,28 +183,79 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     internal fun reveal() {
         hidden = false
         if (host.access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val opening=fullPage && !dialog.isShowing
-        dialog.show()
-        dialog.window!!.setLayout(fill, if(fullPage) fill else wrap)
-        if(opening && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            val relative=android.view.animation.Animation.RELATIVE_TO_SELF
-            chrome.startAnimation(android.view.animation.TranslateAnimation(
-                relative,0f,relative,0f,relative,1f,relative,0f).apply {
-                duration=310L
-                interpolator=android.view.animation.PathInterpolator(.22f,.72f,.16f,1f)
+        if(!dialog.isShowing && android.animation.ValueAnimator.areAnimatorsEnabled() && slideMs>0) {
+            dialog.window!!.setDimAmount(0f)
+            chrome.addOnLayoutChangeListener(object:View.OnLayoutChangeListener {
+                override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int) {
+                    if(v.height==0) return
+                    v.removeOnLayoutChangeListener(this)
+                    if(!closing) {
+                        place(v.height.toFloat())
+                        animateTo(0f)
+                    }
+                }
             })
         }
+        dialog.show()
+        dialog.window!!.setLayout(fill, if(fullPage) fill else wrap)
         body.requestFocus()
     }
 
+    private fun stopSlide() {
+        slide?.removeAllListeners()
+        slide?.cancel()
+        slide=null
+    }
+
+    private fun place(y:Float) {
+        val height=chrome.height.coerceAtLeast(1).toFloat()
+        chrome.translationY=y.coerceIn(0f,height)
+        dialog.window!!.setDimAmount(.60f*(1f-chrome.translationY/height))
+    }
+
+    private fun animateTo(target:Float,speed:Float=0f) {
+        stopSlide()
+        val travel=kotlin.math.abs(chrome.translationY-target)/chrome.height.coerceAtLeast(1)
+        if(hidden || travel==0f || slideMs==0L || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            place(target)
+            if(closing) dispose()
+            return
+        }
+        slide=android.animation.ValueAnimator.ofFloat(chrome.translationY,target).apply {
+            duration=(slideMs*travel.coerceIn(.48f,1f)).toLong()
+            if(closing) followRelease(target-chrome.translationY,speed)
+                else interpolator=android.view.animation.PathInterpolator(.22f,.72f,.16f,1f)
+            addUpdateListener { place(it.animatedValue as Float) }
+            addListener(object:android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation:android.animation.Animator) {
+                    slide=null
+                    if(closing) dispose()
+                }
+            })
+        }
+        slide?.start()
+    }
+
     internal fun dispose() {
+        stopSlide()
         host.access.sheets.remove(this)
         hidden = false
         dialog.dismiss()
     }
-    fun close() { if (!busy) dispose() }
+
+    fun close() {
+        if(busy || closing) return
+        if(fullPage) dismissDown() else dispose()
+    }
+
+    private fun dismissDown(speed:Float=0f) {
+        if(busy || closing) return
+        closing=true
+        onClosing?.invoke()
+        animateTo(chrome.height.toFloat(),speed)
+    }
     internal fun onDismiss(action: () -> Unit) { dismissed = action }
-    val showing get() = hidden || dialog.isShowing
+    val showing get() = !closing && (hidden || dialog.isShowing)
 
     fun text(message: String) = body.put(host.label(message, 15, muted).apply {
         setLineSpacing(3.dp.toFloat(), 1f)

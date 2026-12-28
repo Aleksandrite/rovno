@@ -21,3 +21,6 @@ verification/
 *.sqlite*
 *.env
 *.zip
+
+/signing/
+__pycache__/

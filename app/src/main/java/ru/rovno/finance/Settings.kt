@@ -53,12 +53,6 @@ fun MainActivity.settings(): View = header().apply {
         14, muted))
 
     val appearance = section("Внешний вид")
-    appearance.put(label("Тема приложения", 14, muted), top = 12)
-    appearance.put(segment(listOf("Ровно", "Тёмная"), if (bankTheme) 1 else 0) {
-        applyAppearance(it == 1)
-    }, top = 8)
-    appearance.divider(14)
-    appearance.divider(14)
     appearance.put(toggle("Визуализация накоплений",showDecor).apply {
         setOnCheckedChangeListener { _, checked ->
             getSharedPreferences("balance",0).edit().putBoolean("hideDecor",!checked).apply()
@@ -73,7 +67,7 @@ fun MainActivity.settings(): View = header().apply {
     })
     appearance.put(label("Показывать логотипы магазинов, маркетплейсов и ресторанов при выборе подкатегории.", 14, muted), top = 3)
 
-    if (assets.list("apple")?.contains("1f6cd.png") == true) {
+    if (this@settings.styledEmoji("🛍️",29f,true) is android.text.Spanned) {
         appearance.divider(14)
         appearance.put(label("Стиль эмодзи", 14, muted), top = 14)
         val choices = appearance.put(row(), top = 8)
@@ -103,6 +97,8 @@ fun MainActivity.settings(): View = header().apply {
         }
         select(Appearance.apple)
     }
+
+    FinanceCards(this@settings).settings(appearance)
 
     val cards = put(panel().apply { pad(16, 16) }, top = 14)
     val top = cards.put(row())

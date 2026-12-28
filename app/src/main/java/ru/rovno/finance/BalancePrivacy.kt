@@ -31,8 +31,8 @@ internal class BalancePrivacy(private val host: MainActivity) : SensorEventListe
         if (!host.access.blocking) host.refresh(true)
     }
 
-    fun eye() = host.roundButton(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye,
-        if (hidden) "Показать суммы" else "Скрыть суммы", { setHidden(!hidden) }, ink, 0x20ffffff)
+    fun eye(color:Int=ink) = host.roundButton(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye,
+        if (hidden) "Показать суммы" else "Скрыть суммы", { setHidden(!hidden) }, color, tint(color,32))
 
     fun resume() { active = true; listen() }
     fun pause() { active = false; listen() }

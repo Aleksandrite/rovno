@@ -2,3 +2,35 @@ plugins {
     id 'com.android.application' version '8.8.2' apply false
     id 'org.jetbrains.kotlin.android' version '2.1.10' apply false
 }
+
+// Compile numeric methods in isolation. Only the checked jar reaches Android.
+configurations { formulaCompiler }
+dependencies { formulaCompiler 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.10' }
+def checker = tasks.register('formulaChecker', JavaCompile) {
+    source = fileTree('tools/studio/compiler') { include '*.java' }
+    classpath = configurations.formulaCompiler
+    options.encoding = 'UTF-8'
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+    options.release = 17
+    options.compilerArgs.add('-proc:none')
+    destinationDirectory.set(layout.buildDirectory.dir('formula-checker'))
+}
+def checkerPath = files(checker,configurations.formulaCompiler)
+tasks.register('studioTools') {
+    dependsOn checker
+    doLast {
+        file('build/formula-classpath.txt').setText(checkerPath.asPath, 'UTF-8')
+    }
+}
+tasks.register('verifiedLimits', JavaExec) {
+    dependsOn checker
+    classpath = checkerPath
+    mainClass = 'FormulaTool'
+    maxHeapSize = '512m'
+    systemProperty 'file.encoding','UTF-8'
+    inputs.file('formulas/LimitMethods.kt')
+    def target = layout.buildDirectory.file('limits/verified-limits.jar').get().asFile
+    outputs.file(target)
+    args file('formulas/LimitMethods.kt'),target
+}

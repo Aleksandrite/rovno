@@ -15,7 +15,7 @@ private fun MainActivity.mapPanel(map: ExpenseMapView): View = FrameLayout(this)
     fun control(symbol:String,desc:String,action:()->Unit) {
         controls.put(label(symbol,23,ink,true,Gravity.CENTER).apply {
             contentDescription = desc
-            background = shape(0xf2192131.toInt(),14,stroke)
+            background = shape(tint(surface,242),14,stroke)
             tap(action)
         },42.dp,42.dp,top=6)
     }

@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.Intent
 import android.database.sqlite.SQLiteConstraintException
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -73,8 +72,7 @@ class MainActivity : Activity() {
         val color = when {
             page==Page.HOME && noticesOpen -> noticeBackground
             page==Page.HOME && (content.getChildAt(0)?.scrollY ?: 0) < NOTICE_HEIGHT_DP.dp -> noticeTint
-            bankTheme -> 0xff121212.toInt()
-            else -> 0xff192a45.toInt()
+            else -> backdrop
         }
         if (Build.VERSION.SDK_INT < 30) {
             if (window.statusBarColor != color) window.statusBarColor = color
@@ -84,19 +82,6 @@ class MainActivity : Activity() {
         }
     }
 
-    internal fun applyAppearance(bank: Boolean) {
-        getPreferences(MODE_PRIVATE).edit().putBoolean("bankTheme", bank).apply()
-        Appearance.bank = bank
-        paintChrome()
-        val container = content.getChildAt(0) as? ScrollView
-        if (page == Page.SETTINGS && container != null) {
-            val child = settings()
-            container.removeAllViews()
-            container.addView(child, fill, wrap)
-            renderNav()
-        } else refresh(true)
-    }
-
     internal fun changeStoreIcons(enabled: Boolean) {
         preferences = preferences.copy(storeIcons = enabled)
         query({ setStoreIcons(enabled) }, { refresh(true) }) {}
@@ -104,14 +89,12 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun paintChrome() {
-        val dark = 0xff121212.toInt()
         if(Build.VERSION.SDK_INT>=30) window.statusBarColor=android.graphics.Color.TRANSPARENT
         syncStatusBar()
-        window.navigationBarColor = if (bankTheme) dark else 0xff0e121c.toInt()
-        if (bankTheme) backgroundRoot.setBackgroundColor(dark)
-        else backgroundRoot.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xff192a45.toInt(), 0xff192a45.toInt(), 0xff142036.toInt(), 0xff101621.toInt(), 0xff0e131e.toInt(), 0xff0d111b.toInt()))
-        navigation.background = if (bankTheme) null else shape(0xff1a2231.toInt(), 25, stroke)
+        window.navigationBarColor = backdrop
+        window.themeBars()
+        backgroundRoot.setBackgroundColor(backdrop)
+        navigation.background = null
     }
 
     internal lateinit var content: FrameLayout
@@ -148,6 +131,8 @@ class MainActivity : Activity() {
     private var previousPage = Page.HOME
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Appearance.dark = true
+        setTheme(if(darkTheme) R.style.AppTheme else R.style.LightAppTheme)
         super.onCreate(savedInstanceState)
         ledger = Ledger(applicationContext)
         if (savedInstanceState != null) {
@@ -160,7 +145,6 @@ class MainActivity : Activity() {
             debtFilter=1
         }
         Appearance.apple = getPreferences(MODE_PRIVATE).getBoolean("appleEmoji", false)
-        Appearance.bank = getPreferences(MODE_PRIVATE).getBoolean("bankTheme", false)
         val root = object : LinearLayout(this@MainActivity) {
             init {
                 orientation = VERTICAL
@@ -346,6 +330,15 @@ class MainActivity : Activity() {
         val old=content.getChildAt(0)
         val animate=previous!=null && previous!=target && displayedHidden==privacy.hidden &&
             resumed && !access.blocking && content.width>0 && ValueAnimator.areAnimatorsEnabled()
+        if(previous==target && displayedHidden!=privacy.hidden && ValueAnimator.areAnimatorsEnabled()) {
+            fun reveal(v:View) {
+                if(v is Figure && (v.text==HIDDEN_AMOUNT || v.text.any(Char::isDigit))) {
+                    v.alpha=.35f
+                    v.animate().alpha(1f).setDuration(150L).start()
+                } else if(v is android.view.ViewGroup) for(i in 0 until v.childCount) reveal(v.getChildAt(i))
+            }
+            reveal(view)
+        }
         displayedPage=target
         displayedHidden=privacy.hidden
         content.removeAllViews()
@@ -428,7 +421,14 @@ class MainActivity : Activity() {
             if(target==Page.HOME) view.setOnScrollChangeListener { _,_,_,_,_ -> syncStatusBar() }
             if(target==Page.HOME && noticesOpen) noticeDrawer?.restore()
             syncStatusBar()
-            if (y != 0 && view is ScrollView) view.post { view.scrollTo(0, y) }
+            if (y != 0 && view is ScrollView) {
+                view.addOnLayoutChangeListener(object:View.OnLayoutChangeListener {
+                    override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int) {
+                        v.removeOnLayoutChangeListener(this)
+                        v.scrollTo(0,y)
+                    }
+                })
+            }
             renderNav()
         }
     }
@@ -443,7 +443,6 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isSelected = active
                 pad(1, 7)
-                if (active && !bankTheme) background = shape(0xff293c5c.toInt(), 20)
                 put(icon(item.icon, color, 23), 23.dp, 23.dp)
                 put(figure(item.title, if (resources.configuration.screenWidthDp < 365) 9 else 10,
                     color, Gravity.CENTER).single(), top = 4)
@@ -472,4 +471,11 @@ class MainActivity : Activity() {
             else -> super.onBackPressed()
         }
     }
+}
+
+@Suppress("DEPRECATION")
+internal fun android.view.Window.themeBars() {
+    val light=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    decorView.systemUiVisibility = if(darkTheme) decorView.systemUiVisibility and light.inv()
+        else decorView.systemUiVisibility or light
 }

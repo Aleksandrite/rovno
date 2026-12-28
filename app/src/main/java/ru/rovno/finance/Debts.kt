@@ -35,7 +35,7 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
     val summary = put(row(),top = 20)
     fun total(borrowed: Boolean) {
         val color = if (borrowed) coral else green
-        val open = debts.filter { it.borrowed == borrowed && !it.closed }
+        val open = debts.filter { it.borrowed == borrowed && !it.closed }.groupDebts()
         val tile = summary.put(column().apply {
             background = shape(tint(color,22),19,tint(color,45))
             pad(14,16)
@@ -44,7 +44,7 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
         top.put(icon(if (borrowed) R.drawable.ic_out else R.drawable.ic_in,color,18),18.dp,18.dp)
         top.put(label(if (borrowed) "Я должен" else "Мне должны",14,color,true),0,wrap,1f,left = 6)
         tile.put(figure(amountText(open.sumOf { it.remaining }),23,ink),top=10)
-        val late = open.count { it.overdue(today) }
+        val late = open.count { it.lead.overdue(today) }
         tile.put(label(if (late>0) "Просрочено · $late" else "Активных · ${open.size}",12,
             if (late>0) coral else muted),top=7)
     }
@@ -72,22 +72,23 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
             empty.put(button("Взял в долг",true) { debtEditor(Kind.INCOME) },top=20)
             empty.put(button("Дал в долг") { debtEditor(Kind.EXPENSE) },top=10)
         }
-        for (debt in rows) {
+        for (group in rows.groupDebts()) {
+            val debt=group.lead
             val color = if (debt.closed) muted else if (debt.borrowed) coral else green
             val tile = list.put(panel().apply {
                 pad(15,15)
-                tap { debtDetails(debt) }
+                tap { debtDetails(group) }
             },top=12)
             val row = tile.put(row())
-            row.put(label(debt.person.take(1).uppercase(russian),18,color,true,Gravity.CENTER)
+            row.put(label(group.person.take(1).uppercase(russian),18,color,true,Gravity.CENTER)
                 .apply { background=shape(tint(color,32),22) },42.dp,42.dp)
             val title = row.put(column(),0,wrap,1.15f,left=11)
-            title.put(label(debt.person,17,ink,true).single())
+            title.put(label(group.person,17,ink,true).single())
             title.put(label(if (debt.borrowed) "Взял в долг" else "Дал в долг",13,muted),top=4)
             val amount = row.put(column(),0,wrap,1f,left=6)
-            amount.put(figure(amountText(if (debt.closed) debt.first.amount else debt.remaining),18,color,Gravity.END))
-            if (debt.paid.signum()>0 && !debt.closed)
-                amount.put(figure("из ${amountText(debt.first.amount)}",13,muted,Gravity.END),top=4)
+            amount.put(figure(amountText(if (debt.closed) group.principal else group.remaining),18,color,Gravity.END))
+            if (group.paid.signum()>0 && !debt.closed)
+                amount.put(figure("из ${amountText(group.principal)}",13,muted,Gravity.END),top=4)
             tile.divider(13)
             val foot=tile.put(row(),top=11)
             val tone = if (debt.overdue(today)) coral else blue
@@ -99,6 +100,28 @@ internal fun MainActivity.debtPage(debts: List<Debt>) = header().apply {
     put(segment(listOf("Все","Взял","Дал","Погашены"),debtFilter,::render),top=18)
     put(list,top=4)
     render(debtFilter)
+}
+
+internal fun MainActivity.debtDetails(group:DebtGroup) {
+    if(group.records.size==1) return debtDetails(group.lead)
+    val sheet=Sheet(this,group.person)
+    sheet.text(group.lead.direction+" · "+group.lead.whenDue(LocalDate.now()))
+    sheet.body.put(figure(amountText(if(group.lead.closed) group.principal else group.remaining),28),top=8)
+    sheet.caption("Выберите запись для просмотра или изменения")
+    for (record in group.records) {
+        val entry=record.first
+        val row=sheet.body.put(row().apply {
+            pad(12,12)
+            background=shape(field,16)
+            tap { sheet.close(); debtDetails(record) }
+        },top=8)
+        val info=row.put(column(),0,wrap,1f)
+        info.put(figure(amountText(if(record.closed) entry.amount else record.remaining),18))
+        info.put(label(entry.time.toLocalDate().format(dateFormat)+" · "+entry.time.format(clockFormat),14,muted),top=4)
+        if(entry.comment.isNotBlank()) info.put(label(entry.comment,14),top=4)
+        row.put(icon(R.drawable.ic_next,muted,18),18.dp,18.dp)
+    }
+    sheet.show()
 }
 
 internal fun MainActivity.debtDetails(debt: Debt) {
