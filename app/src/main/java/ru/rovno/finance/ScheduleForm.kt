@@ -148,7 +148,8 @@ internal fun MainActivity.scheduleEditor(original:Schedule) {
         if(original.id!=0L) {
             if(original.due<=LocalDate.now() && !original.category.archived) {
                 s.body.put(button("Внести за "+original.due.format(dateFormat)) {
-                    s.commit({ advance(original) }) { refresh(true) }
+                    val time=java.time.LocalTime.now().withNano(0)
+                    s.commit({ advance(original,time=time) }) { refresh(true) }
                 },top=12)
             }
             s.body.put(button("Пропустить ближайшую дату") {

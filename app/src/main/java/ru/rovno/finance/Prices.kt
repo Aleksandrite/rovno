@@ -182,7 +182,7 @@ internal fun MainActivity.openPrice(name: String, origin: Sheet? = null) {
 private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range: Period?, origin: Sheet? = null, changed: (List<PriceItem>) -> Unit) {
     val sheet = Sheet(this, item.title)
     sheet.heading.compoundDrawablePadding = 10.dp
-    sheet.heading.text = styledEmoji("${item.kind.icon}  ${item.title}", sheet.heading.textSize)
+    sheet.heading.setCompoundDrawablesRelativeWithIntrinsicBounds(item.kind.icon, 0, 0, 0)
     val body = sheet.body
     val today = LocalDate.now()
     val fresh = item.fresh(today)

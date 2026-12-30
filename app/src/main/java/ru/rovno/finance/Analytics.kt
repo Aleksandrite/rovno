@@ -117,9 +117,10 @@ private fun MainActivity.populateSubcategories(box: LinearLayout, report: Report
     val title = parent?.name ?: "Все категории"
     box.put(picker(title, R.drawable.ic_grid) {
         val labels = listOf("Все категории") + categories.map {
-            "${it.icon}  ${it.name}" + if (it.archived) " · архив" else ""
+            it.name + if (it.archived) " · архив" else ""
         }
-        choose("Категория", labels, categories.indexOfFirst { it.id == parent?.id } + 1) { index ->
+        choose("Категория", labels, categories.indexOfFirst { it.id == parent?.id } + 1,
+            leading = { i -> categories.getOrNull(i-1)?.let { FinanceGlass(this,it.icon) } }) { index ->
             statsCategoryId = categories.getOrNull(index - 1)?.id
             statsSubcategory = null
             render()

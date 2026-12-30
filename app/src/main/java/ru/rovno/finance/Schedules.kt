@@ -3,6 +3,7 @@ package ru.rovno.finance
 import android.database.sqlite.SQLiteDatabase
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
@@ -91,7 +92,7 @@ internal fun Schedule.matchesEntry(comment:String,subcategoryName:String):Boolea
 }
 
 // Advance and write the operation in the same transaction, including on repeated screen refreshes.
-internal fun Ledger.advance(s:Schedule, skip:Boolean=false) = writableDatabase.atomic {
+internal fun Ledger.advance(s:Schedule, skip:Boolean=false, time:LocalTime=LocalTime.now().withNano(0)) = writableDatabase.atomic {
     val changed=update("schedule",values("due" to s.next().toString()),"id=? AND due=?",
         arrayOf(s.id.toString(),s.due.toString()))
     if(changed==0 || skip) return@atomic
@@ -103,7 +104,7 @@ internal fun Ledger.advance(s:Schedule, skip:Boolean=false) = writableDatabase.a
         }
         found
     }
-    if(!exists) saveEntry(Entry(0,s.category,s.amount,s.due.atStartOfDay(),subcategory=s.subcategory,comment=s.title,card=s.card))
+    if(!exists) saveEntry(Entry(0,s.category,s.amount,s.due.atTime(time),subcategory=s.subcategory,comment=s.title,card=s.card))
 }
 
 internal fun Ledger.runSchedules(today:LocalDate=LocalDate.now()):List<Schedule> {
@@ -113,7 +114,7 @@ internal fun Ledger.runSchedules(today:LocalDate=LocalDate.now()):List<Schedule>
         for(rule in current) {
             var s=rule
             while(s.automatic && !s.category.archived && s.due<=today) {
-                advance(s)
+                advance(s,time=LocalTime.MIDNIGHT)
                 s=s.copy(due=s.next())
             }
         }

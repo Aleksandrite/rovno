@@ -16,47 +16,48 @@ class FinanceUpdateTest {
     private val period = Period(YearMonth.from(now))
 
     @Test fun specificFoods() {
-        for ((name, symbol) in mapOf("Салат Цезарь" to "🥗", "Бананы" to "🍌", "Пицца" to "🍕",
-            "Пирожное «Картошка»" to "🍰", "Пироженное картошка" to "🍰",
-            "Картошка пирожное 80 г" to "🍰", "Картошка" to "🥔",
-            "Картошка фри" to "🍟", "Шампанское" to "🍾", "Вино" to "🍷", "Виски" to "🥃",
-            "Соки" to "🧃", "Сок яблочный" to "🧃", "Виноград" to "🍇", "Огурцы" to "🥒",
-            "Картофель" to "🥔", "Чеснок" to "🧄", "Салат с курицей" to "🥗")) {
-            assertEquals(name, symbol, ProductKind.identify(name).icon)
+        for ((name, kind) in mapOf("Салат Цезарь" to ProductKind.SALAD, "Бананы" to ProductKind.BANANA, "Пицца" to ProductKind.PIZZA,
+            "Пирожное «Картошка»" to ProductKind.CAKE, "Пироженное картошка" to ProductKind.CAKE,
+            "Картошка пирожное 80 г" to ProductKind.CAKE, "Картошка" to ProductKind.POTATO,
+            "Картошка фри" to ProductKind.FRIES, "Шампанское" to ProductKind.CHAMPAGNE, "Вино" to ProductKind.WINE, "Виски" to ProductKind.WHISKY,
+            "Соки" to ProductKind.JUICE, "Сок яблочный" to ProductKind.JUICE, "Виноград" to ProductKind.GRAPE, "Огурцы" to ProductKind.CUCUMBER,
+            "Картофель" to ProductKind.POTATO, "Чеснок" to ProductKind.GARLIC, "Салат с курицей" to ProductKind.SALAD)) {
+            assertEquals(name, kind, ProductKind.identify(name))
         }
     }
 
     @Test fun adultProductsHaveTheirOwnIcon() {
         for (name in listOf("Презервативы", "Презерватив 3 шт", "Секс игрушки", "Секс-игрушка",
                 "Сексигрушка", "Интимная игрушка", "Вибратор", "Игрушки для взрослых")) {
-            assertEquals("🔞", ProductKind.identify(name).icon)
+            val expected=if(name.startsWith("Презерватив")) R.drawable.fin_condom else R.drawable.fin_sex
+            assertEquals(expected, ProductKind.identify(name).icon)
             assertEquals(ProductType.OTHER, ProductKind.identify(name).type)
         }
-        assertNotEquals("🔞", ProductKind.identify("Мягкая игрушка").icon)
-        assertEquals("💊", ProductKind.identify("Витамины").icon)
+        assertEquals(R.drawable.fin_bear, ProductKind.identify("Мягкая игрушка").icon)
+        assertEquals(ProductKind.HEALTH, ProductKind.identify("Витамины"))
     }
 
     @Test fun yogurtAndCurdSnacksUseMilkWithoutChangingFilters() {
         for (name in listOf("Творожок Простоквашино", "Творожки", "Йогурт", "Йогурты", "Данон йогурт клубника")) {
-            assertEquals("🥛", ProductKind.identify(name).icon)
+            assertEquals(R.drawable.fin_milk, ProductKind.identify(name).icon)
             assertEquals(ProductType.FOOD, ProductKind.identify(name).type)
         }
-        assertEquals("🥛", ProductKind.identify("Питьевой йогурт").icon)
+        assertEquals(R.drawable.fin_milk, ProductKind.identify("Питьевой йогурт").icon)
         assertEquals(ProductType.DRINK, ProductKind.identify("Йогурт питьевой").type)
-        assertEquals("🧀", ProductKind.identify("Творожный сыр").icon)
+        assertEquals(R.drawable.fin_cheese, ProductKind.identify("Творожный сыр").icon)
     }
 
-    @Test fun productEmojiDistinguishBeerAndChocolate() {
+    @Test fun productVectorsDistinguishBeerAndChocolate() {
         for (name in listOf("Пиво", "ПИВО безалкогольное", "Светлое пиво 0,5 л")) {
-            assertEquals("🍺", ProductKind.identify(name).icon)
+            assertEquals(R.drawable.fin_beer, ProductKind.identify(name).icon)
             assertEquals(ProductType.DRINK, ProductKind.identify(name).type)
         }
         for (name in listOf("Шоколад", "Шоколад Россия молочный 75г", "Шоколадка", "Шоколадный батончик")) {
-            assertEquals("🍫", ProductKind.identify(name).icon)
+            assertEquals(R.drawable.fin_chocolate, ProductKind.identify(name).icon)
             assertEquals(ProductType.FOOD, ProductKind.identify(name).type)
         }
-        assertEquals("🍰", ProductKind.identify("Торт шоколадный").icon)
-        assertEquals("🥤", ProductKind.identify("Газировка").icon)
+        assertEquals(R.drawable.fin_cake, ProductKind.identify("Торт шоколадный").icon)
+        assertEquals(R.drawable.fin_juice, ProductKind.identify("Газировка").icon)
     }
 
     @Test fun partialPaymentsAndEditsAreAtomic() {
@@ -76,9 +77,16 @@ class FinanceUpdateTest {
             assertEquals(due,debt.due)
             assertThrows(UserError::class.java) { db.deleteEntry(loan) }
             assertThrows(UserError::class.java) { db.deleteCategory(expense.id,true) }
-            assertThrows(UserError::class.java) { db.saveDebtMovement(first.copy(amount=411.toBigDecimal()),"",null,loan) }
+            val last=db.saveDebtMovement(first.copy(amount=411.toBigDecimal()),"",null,loan)
+            val repaid=db.debts(loan).single()
+            assertTrue(repaid.closed)
+            assertEquals("0",repaid.remaining.exact())
+            assertEquals("1",repaid.overpaid.exact())
+            assertEquals("1",db.report(period).closing.balance.exact())
+            db.deleteEntry(last)
             assertThrows(UserError::class.java) { db.saveDebtMovement(first.copy(time=now.minusDays(1)),"",null,loan) }
-            assertThrows(UserError::class.java) { db.saveDebtMovement(debt.first.copy(amount=10.toBigDecimal()),"Анна",null) }
+            db.saveDebtMovement(debt.first.copy(amount=10.toBigDecimal()),"Анна",null)
+            assertTrue(db.debts(loan).single().closed)
             assertEquals(2,db.history().size)
             db.saveDebtMovement(debt.first,"Анна К.",null)
             assertEquals("Возврат · Анна К.",db.history().first().subcategory)
@@ -92,6 +100,41 @@ class FinanceUpdateTest {
             db.deleteEntry(loan)
             assertTrue(db.debts().isEmpty())
             assertTrue(db.history().isEmpty())
+        }
+    }
+
+    @Test fun overpaidBorrowingDoesNotOffsetAnotherDebt() {
+        Ledger(RuntimeEnvironment.getApplication(),"extra.db").use { db ->
+            val expense=db.categories().first { it.debt && it.kind==Kind.EXPENSE }
+            val income=db.categories().first { it.debt && it.kind==Kind.INCOME }
+            val day=now.toLocalDate()
+            val loan=db.saveDebtMovement(Entry(0,income,1000.toBigDecimal(),now),"Анна",day)
+            db.saveDebtMovement(Entry(0,income,400.toBigDecimal(),now),"Анна",day)
+            val row=Entry(0,expense,1200.toBigDecimal(),now)
+            val payment=db.saveDebtMovement(row,"",null,loan)
+            val closed=db.debts(loan).single()
+            assertTrue(closed.closed)
+            assertEquals("200",closed.overpaid.exact())
+            assertEquals("1200",listOf(closed).groupDebts().single().paid.exact())
+            assertEquals("200",db.report(period).closing.balance.exact())
+            assertEquals("400",db.forecast(period,db.report(period),15000.toBigDecimal(),day)!!.unreservedDue.exact())
+            db.saveDebtMovement(row.copy(id=payment,amount=800.toBigDecimal()),"",null,loan)
+            assertEquals("200",db.debts(loan).single().remaining.exact())
+        }
+    }
+
+    @Test fun spendingHistoryThreshold() {
+        Ledger(RuntimeEnvironment.getApplication(),"sparse.db").use { db ->
+            val c=db.categories().first { !it.debt && it.kind==Kind.EXPENSE }
+            fun quick()=BudgetDialogue(db.forecast(period,db.report(period),null,now.toLocalDate())!!).quick
+            val row=Entry(0,c,10.toBigDecimal(),now)
+            repeat(6) { db.saveEntry(row) }
+            assertTrue(quick())
+            val earlier=db.saveEntry(row.copy(time=now.minusMonths(1)))
+            assertFalse(quick())
+            db.deleteEntry(earlier)
+            db.saveEntry(row)
+            assertFalse(quick())
         }
     }
 
@@ -116,16 +159,27 @@ class FinanceUpdateTest {
         }
     }
 
-    @Test fun defaultShopCanBeRemovedAndRemainsHiddenAfterRestart() {
+    @Test fun defaultAndPersonalSubcategoriesStaySeparate() {
         val ctx=RuntimeEnvironment.getApplication()
         Ledger(ctx,"shops.db").use { db ->
             val cat=db.categories().single { it.name=="Продукты" }
-            db.saveCategory(cat.copy(subcategories=cat.subOptions("")-"Лента",customSubs=true))
+            assertEquals(listOf("Супермаркет","Рынок"),cat.subOptions(""))
+            assertTrue(db.categories().single { it.isMobile() }.subOptions("").isEmpty())
+            assertEquals(listOf("Кофе","Ресторан","Доставка"),db.categories().single { it.isDining() }.subOptions(""))
+            db.saveCategory(cat.copy(subcategories=listOf("Пятёрочка","Продукты у дома"),customSubs=true))
+            val market=db.categories().single { it.name.isMarketName() }
+            val old=listOf("Мой заказ","Ozon","Wildberries")
+            db.saveCategory(market.copy(subcategories=old,customSubs=true))
+            db.writableDatabase.execSQL("UPDATE category SET custom_subs=1 WHERE id=?",arrayOf(market.id))
+            db.saveEntry(Entry(0,market,42.toBigDecimal(),now,"Ozon"))
         }
         Ledger(ctx,"shops.db").use { db ->
-            val cat=db.categories().single { it.name=="Продукты" }
-            assertFalse(cat.subOptions("").contains("Лента"))
-            assertTrue(cat.subOptions("").contains("Пятёрочка"))
+            assertEquals(listOf("Пятёрочка","Продукты у дома"),db.categories().single { it.name=="Продукты" }.subOptions(""))
+            val m=db.categories().single { it.name.isMarketName() }
+            assertEquals(listOf("Мой заказ"),m.subOptions(""))
+            assertEquals(listOf("Мой заказ","Ozon"),m.subOptions(db.history().single().subcategory))
+            db.saveCategory(m.copy(subcategories=listOf("Ozon","Wildberries"),customSubs=true))
+            assertEquals(listOf("Ozon","Wildberries"),db.categories().single { it.name.isMarketName() }.subOptions(""))
         }
     }
 

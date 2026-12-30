@@ -39,8 +39,7 @@ internal fun MainActivity.manageSubs(category: Category, selected: String = "",
         if (names.isEmpty()) list.put(label("Список пуст",15,muted,false,Gravity.CENTER),top=16)
         for ((i,title) in names.withIndex()) {
             val line = list.put(row().apply { minimumHeight=58.dp },top=3)
-            val logo = category.storeLogo(title,preferences.storeIcons)
-            val hasIcon = line.addSubIcon(category, title, logo, preferences.storeIcons)
+            val hasIcon = line.addSubIcon(category, title, preferences.storeIcons)
             val text = line.put(label(title,16,if (title==current) blue else ink),
                 0,wrap,1f,left=if (hasIcon) 10 else 0)
             fun rename() = subName(names,i) { edit,value ->
@@ -123,8 +122,7 @@ internal fun MainActivity.pickSub(category: Category, selected: String, done: (C
             minimumHeight=48.dp
             tap { sheet.close(); done(category,value) }
         })
-        val logo = category.storeLogo(value,preferences.storeIcons)
-        val hasIcon = line.addSubIcon(category, value, logo, preferences.storeIcons)
+        val hasIcon = line.addSubIcon(category, value, preferences.storeIcons)
         line.put(label(value.ifBlank { "Без подкатегории" },16,if (active) blue else ink,true),
             0,wrap,1f,left=if(hasIcon) 12 else 0)
         if (active) line.put(icon(R.drawable.ic_done,blue,22),22.dp,22.dp)
@@ -134,15 +132,8 @@ internal fun MainActivity.pickSub(category: Category, selected: String, done: (C
     sheet.show()
 }
 
-private fun android.widget.LinearLayout.addSubIcon(category: Category, title: String, logo: Int?, enabled: Boolean): Boolean {
-    val image = when {
-        logo != null -> context.brandIcon(logo)
-        enabled && title.isNotBlank() && category.isDining() -> {
-            val kind = ProductKind.identify(title)
-            context.productIcon(if (kind == ProductKind.OTHER) ProductKind.MEAL else kind).apply { textSize = 18f }
-        }
-        else -> return false
-    }
-    put(image, 28.dp, 28.dp)
+private fun android.widget.LinearLayout.addSubIcon(category: Category, title: String, enabled: Boolean): Boolean {
+    if (!enabled || title.isBlank() || !category.hasInitials()) return false
+    put(context.subImage(category.subIcon(title,enabled)), 30.dp, 30.dp)
     return true
 }

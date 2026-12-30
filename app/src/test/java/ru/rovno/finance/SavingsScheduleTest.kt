@@ -92,8 +92,8 @@ class SavingsScheduleTest {
             db.deleteCategory(db.categories().single { it.isMobile() }.id,true)
             db.saveCategory(other.copy(subcategories=listOf("Связь","Услуги")))
             db.saveEntry(Entry(0,other,450.toBigDecimal(),LocalDateTime.now(),subcategory="Связь"))
-            repeat(2) { db.addMobileOperators(db.writableDatabase) }
-            assertEquals(13,db.categories().single { it.isMobile() }.subOptions("").size)
+            repeat(2) { db.ensureMobileCategory(db.writableDatabase) }
+            assertTrue(db.categories().single { it.isMobile() }.subOptions("").isEmpty())
             assertEquals(other.id,db.history().single().category.id)
             assertEquals("Связь",db.history().single().subcategory)
         }
@@ -120,7 +120,7 @@ class SavingsScheduleTest {
             val mobile=db.categories().single { it.isMobile() }
             val choices=mobile.subOptions("")
             assertEquals(listOf("Tele2","Мой тариф","МТС","Йота"),choices.take(4))
-            assertTrue(choices.containsAll(listOf("Билайн","МегаФон","Т-Мобайл")))
+            assertEquals(4,choices.size)
             assertFalse(choices.contains("T2") || choices.contains("Yota"))
             assertEquals(1,choices.count { it=="МТС" })
             db.saveCategory(mobile.copy(subcategories=choices-"Билайн"))
@@ -162,11 +162,11 @@ class SavingsScheduleTest {
 
     @Test fun icons() {
         for(name in listOf("Бананы, сыр, кофе","Чай + хлеб","Сок и салат","Молоко; шоколад"))
-            assertEquals("🍽",ProductKind.identify(name).icon)
-        assertEquals("🪥",ProductKind.identify("Зубная паста мятная").icon)
-        assertEquals("🪥",ProductKind.identify("Паста зубная").icon)
-        assertEquals("🍝",ProductKind.identify("Паста карбонара").icon)
-        assertEquals("🥛",ProductKind.identify("Молоко 2,5%").icon)
+            assertEquals(ProductKind.ASSORTED,ProductKind.identify(name))
+        assertEquals(ProductKind.TOOTHPASTE,ProductKind.identify("Зубная паста мятная"))
+        assertEquals(ProductKind.TOOTHPASTE,ProductKind.identify("Паста зубная"))
+        assertEquals(ProductKind.PASTA,ProductKind.identify("Паста карбонара"))
+        assertEquals(ProductKind.MILK,ProductKind.identify("Молоко 2,5%"))
     }
 
     @Test fun migrateLinkedOnlyAndRestoreOldSnapshot() {
@@ -243,6 +243,24 @@ class SavingsScheduleTest {
             db.advance(april,true)
             assertEquals(5,db.history().size)
             assertEquals(jan.plusMonths(4),db.schedules().single().due)
+        }
+    }
+
+    @Test fun confirmedBillUsesPaymentClockAndInternetArt() {
+        Ledger(ctx).use { db ->
+            val day=LocalDate.of(2026,12,22)
+            val c=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }.copy(icon="fin:phone")
+            val bill=Schedule("Инет",c,300.toBigDecimal(),day)
+            for(name in listOf("Инет","интернет","Домашний ИНТЕРНЕТ","Wi-Fi")) {
+                assertEquals("fin:web",bill.copy(title=name).paymentArt)
+            }
+            assertEquals("fin:web",bill.copy(title="Связь",subcategory="инет").paymentArt)
+            assertEquals("fin:phone",bill.copy(title="Кабинет").paymentArt)
+            db.saveSchedule(bill)
+            val saved=db.schedules().single()
+            repeat(2) { db.advance(saved,time=LocalTime.of(15,14,32)) }
+            assertEquals(day.atTime(15,14,32),db.history().single().time)
+            assertEquals(day.plusMonths(1),db.schedules().single().due)
         }
     }
 

@@ -102,8 +102,8 @@ internal fun SQLiteDatabase.transferCategory(kind: Kind): Category {
         if(it.moveToFirst()) it.getLong(0) else null
     }
     val id=existing ?: insertOrThrow("category",null,values("kind" to kind.name,"title" to "Переводы",
-        "icon" to "💸","subs" to "","shopping" to false))
-    return Category(id,kind,"Переводы","💸")
+        "icon" to "fin:transfer","subs" to "","shopping" to false))
+    return Category(id,kind,"Переводы","fin:transfer")
 }
 
 internal fun Ledger.checkSavings() {

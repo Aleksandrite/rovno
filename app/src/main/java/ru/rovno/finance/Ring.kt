@@ -10,6 +10,7 @@ import kotlin.math.*
 internal data class Slice(val color: Int, val fraction: Float, val icon: String)
 
 internal class Ring(context: Context, private val slices: List<Slice>) : View(context) {
+    private val glyphs=slices.associate { it.icon to requireNotNull(context.getDrawable(categoryArt(it.icon).drawable)) }
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
@@ -60,9 +61,11 @@ internal class Ring(context: Context, private val slices: List<Slice>) : View(co
                 val a = Math.toRadians((angle + sweep - Math.toDegrees(asin((diameter / (2*r)).toDouble()))).toDouble())
                 canvas.save()
                 canvas.translate(cx + r*cos(a).toFloat(), cy + r*sin(a).toFloat())
-                text.color = ink
-                text.textSize = diameter * .54f
-                context.drawEmoji(canvas, slice.icon, 0f, 0f, text)
+                val radius=(diameter*.39f).roundToInt()
+                glyphs.getValue(slice.icon).apply {
+                    setBounds(-radius,-radius,radius,radius)
+                    draw(canvas)
+                }
                 canvas.restore()
             }
             angle += sweep
@@ -71,4 +74,4 @@ internal class Ring(context: Context, private val slices: List<Slice>) : View(co
 }
 
 internal fun Context.categoryBadge(slice: Slice) =
-    label(slice.icon, 21, ink, false, android.view.Gravity.CENTER)
+    FinanceGlass(this,slice.icon)

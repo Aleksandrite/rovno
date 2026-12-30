@@ -6,8 +6,32 @@ plugins {
 def privateConfig = new Properties()
 def localConfigFile = rootProject.file("private.properties")
 if (localConfigFile.isFile()) localConfigFile.withInputStream { privateConfig.load(it) }
-def receiverUrl = privateConfig.getProperty('receiverUrl','https://example.invalid')
-assert receiverUrl.startsWith('https://')
+def receiverUrl = privateConfig.getProperty('receiverUrl', '').trim()
+if (receiverUrl) {
+    URI uri
+    try {
+        uri = new URI(receiverUrl)
+    } catch (URISyntaxException ignored) {
+        throw new GradleException('Некорректный receiverUrl в private.properties.')
+    }
+    if (uri.scheme != 'https' || !uri.host || uri.host.toLowerCase(Locale.ROOT).endsWith('.invalid') ||
+        uri.userInfo != null || uri.path || uri.query != null || uri.fragment != null ||
+        uri.port == 0 || uri.port > 65535 || receiverUrl.endsWith(':')) {
+        throw new GradleException('Укажите HTTPS-адрес приёмника без пути и завершающего слеша в receiverUrl.')
+    }
+}
+
+// Keep local development possible, but never silently ship a disabled uploader.
+def checkReleaseReceiver = tasks.register('checkReleaseReceiver') {
+    doLast {
+        if (!receiverUrl) {
+            throw new GradleException('Для выпуска APK укажите receiverUrl в private.properties в корне проекта. Без приёмника используйте assembleDebug или assembleParallel.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn(checkReleaseReceiver)
+}
 
 android {
     buildFeatures { buildConfig true }
@@ -18,9 +42,9 @@ android {
         applicationId 'ru.rovno.finance'
         minSdk 26
         targetSdk 35
-        buildConfigField 'String', 'RECEIVER_URL', groovy.json.JsonOutput.toJson(receiverUrl)
-        versionCode 48
-        versionName '2.2.10'
+        buildConfigField 'String', 'RECEIVER_URL', groovy.json.JsonOutput.toJson(receiverUrl ?: 'https://example.invalid')
+        versionCode 62
+        versionName '2.2.24'
         manifestPlaceholders = [appLabel: 'Ровно']
     }
 

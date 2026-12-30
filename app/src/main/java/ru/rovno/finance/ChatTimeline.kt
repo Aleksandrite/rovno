@@ -1,7 +1,6 @@
 package ru.rovno.finance
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Gravity
@@ -24,7 +23,7 @@ internal fun LocalDate.chatDay(today:LocalDate=LocalDate.now())=
 
 internal class ChatStamp(host:MainActivity,val own:Boolean):TextView(host) {
     private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color=Color.WHITE
+        color=0xffd4efff.toInt()
         strokeWidth=1.45f*resources.displayMetrics.density
         strokeCap=Paint.Cap.ROUND
     }
@@ -35,6 +34,7 @@ internal class ChatStamp(host:MainActivity,val own:Boolean):TextView(host) {
             invalidate()
         }
     fun display(time:String) {
+        if(text.toString()==time) return
         text=time
         describe()
     }
@@ -46,9 +46,10 @@ internal class ChatStamp(host:MainActivity,val own:Boolean):TextView(host) {
         }
     }
     init {
-        textSize=11.5f
+        textSize=11f
+        financeFont(570)
         includeFontPadding=false
-        setTextColor(if(own) 0xffe4efff.toInt() else muted)
+        setTextColor(if(own) 0xffd7e4ff.toInt() else 0xffa5abbb.toInt())
         setPadding(0,0,if(own) 22.dp else 0,0)
     }
     override fun onDraw(canvas:Canvas) {
@@ -93,10 +94,11 @@ internal class ChatTimeline(private val host:MainActivity,private val sheet:Shee
     private val body=sheet.body
     private val scroll=body.parent as ScrollView
     private val zone=ZoneId.systemDefault()
-    private class Entry(val key:String,val row:View,val bubble:View,val stamp:ChatStamp,val sentAt:Long) {
+    private class Entry(val key:String,val row:View,val bubble:View,val stamp:ChatStamp,var sentAt:Long) {
         var day:LocalDate?=null
     }
     private val entries=mutableListOf<Entry>()
+    private val separators=mutableListOf<View>()
     private val counters=mutableMapOf<String,Int>()
     private var round=0
     private var committed=0
@@ -109,8 +111,8 @@ internal class ChatTimeline(private val host:MainActivity,private val sheet:Shee
             .apply { topMargin=7.dp })
         sheet.onHistoryScroll=::showDay
     }
-    private fun pill(value:String)=host.label(value,13,Color.WHITE,true,Gravity.CENTER).apply {
-        background=shape(0xf02a3949.toInt(),18)
+    private fun pill(value:String)=host.label(value,12,0xffc1c5d5.toInt(),false,Gravity.CENTER).financeFont(625).apply {
+        background=shape(0xf521232e.toInt(),18,0x0bffffff)
         pad(12,4)
     }
     private val bounds=Rect()
@@ -137,6 +139,8 @@ internal class ChatTimeline(private val host:MainActivity,private val sheet:Shee
         dateChip.removeCallbacks(hide)
         dateChip.animate().cancel()
         dateChip.visibility=View.GONE
+        for(view in separators) (view.parent as? LinearLayout)?.removeView(view)
+        separators.clear()
         entries.clear()
         committed=0
         if(clear) {
@@ -148,12 +152,31 @@ internal class ChatTimeline(private val host:MainActivity,private val sheet:Shee
         round=index
         counters.clear()
     }
-    fun stamp(row:View,bubble:View,role:String,sentAt:Long=0L):ChatStamp {
+    fun stamp(row:View,bubble:View,role:String,sentAt:Long=0L,existing:ChatStamp?=null):ChatStamp {
         val n=counters.getOrDefault(role,0)
         counters[role]=n+1
-        val stamp=ChatStamp(host,role=="user")
-        entries.add(Entry("$round.$role.$n",row,bubble,stamp,sentAt))
+        val stamp=existing ?: ChatStamp(host,role=="user")
+        val entry=Entry("$round.$role.$n",row,bubble,stamp,sentAt)
+        // Format previously committed times alongside the prebuilt bubbles.
+        val known=times.optLong(entry.key)
+        if(known>0) entry.showTime(known)
+        entries.add(entry)
         return stamp
+    }
+
+    val size get()=entries.size
+
+    // Victory messages run on the clock of the saved choice, even across a
+    // process restart. The group tip has no deadline until the chat is visible.
+    fun reactionTimes(first:Int,tip:Int,pickedAt:Long):List<Long> {
+        val start=pickedAt.coerceIn(0L,now())
+        return (first until size).map { index ->
+            val entry=entries[index]
+            if(index<tip) {
+                entry.sentAt=start+360L+Chat.typingMs+(index-first)*(Chat.typingMs+Chat.pauseMs)
+            }
+            times.optLong(entry.key,entry.sentAt)
+        }
     }
 
     fun finish() {
@@ -165,23 +188,29 @@ internal class ChatTimeline(private val host:MainActivity,private val sheet:Shee
         reveal(obsolete.isNotEmpty())
     }
 
+    private fun Entry.showTime(millis:Long):LocalDate {
+        val local=Instant.ofEpochMilli(millis).atZone(zone)
+        stamp.display(local.format(clockFormat))
+        return local.toLocalDate().also { day=it }
+    }
+
     fun reveal(force:Boolean=false) {
         var dirty=force
         while(committed<entries.size) {
             val entry=entries[committed]
             if(entry.row.parent!==body || entry.bubble.parent==null) break
-            val millis=times.optLong(entry.key).takeIf { it>0 } ?: (entry.sentAt.takeIf { it>0 } ?: now()).also {
-                times.put(entry.key,it)
+            val day=entry.day ?: run {
+                val millis=entry.sentAt.takeIf { it>0 } ?: now()
+                times.put(entry.key,millis)
                 dirty=true
+                entry.showTime(millis)
             }
-            val local=Instant.ofEpochMilli(millis).atZone(zone)
-            val day=local.toLocalDate()
             val prev=entries.getOrNull(committed-1)
             if(prev!=null && prev.day!=day) {
                 val nested=prev.row===entry.row
                 val before=if(nested) entry.bubble else entry.row
                 val parent=before.parent as LinearLayout
-                parent.addView(pill(day.chatDay()),parent.indexOfChild(before),
+                parent.addView(pill(day.chatDay()).also { separators.add(it) },parent.indexOfChild(before),
                     LinearLayout.LayoutParams(wrap,wrap).apply {
                         gravity=Gravity.CENTER_HORIZONTAL
                         if(nested) leftMargin=-21.dp
@@ -189,8 +218,6 @@ internal class ChatTimeline(private val host:MainActivity,private val sheet:Shee
                         bottomMargin=7.dp
                     })
             }
-            entry.day=day
-            entry.stamp.display(local.format(clockFormat))
             committed++
         }
         if(dirty) host.forecastPrefs.edit().putString(key,times.toString()).apply()

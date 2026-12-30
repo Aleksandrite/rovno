@@ -35,6 +35,13 @@ internal class SwipePicker(
         }
     }
 
+    /** Reflect a choice made in the linked details sheet through the same change callback. */
+    fun select(index:Int) {
+        if(index==selectedIndex) return
+        val forward=(index-selectedIndex+pages.size)%pages.size
+        move(if(forward>pages.size/2) forward-pages.size else forward)
+    }
+
     private fun move(step:Int) {
         settling?.cancel()
         selectedIndex=(selectedIndex+step+pages.size)%pages.size

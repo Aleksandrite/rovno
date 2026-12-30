@@ -14,7 +14,8 @@ internal interface CardFold {
     fun restoreAfterDrag()
 }
 
-internal class CategoryGrid(ctx:Context,private val arrow:View,private var open:Boolean):
+internal class CategoryGrid(ctx:Context,private val arrow:View,private var open:Boolean,
+                            private val onExpand:(Boolean)->Unit={}):
     LinearLayout(ctx),CardFold {
     private var fraction=if(open) 1f else 0f
     private var animation:ValueAnimator?=null
@@ -38,6 +39,7 @@ internal class CategoryGrid(ctx:Context,private val arrow:View,private var open:
         animation?.removeAllListeners()
         animation?.cancel()
         visibility=VISIBLE
+        onExpand(expand)
         val next=pullAnimation(fraction,if(expand) 1f else 0f) {
             fraction=it
             arrow.rotation=-90f*(1f-it)

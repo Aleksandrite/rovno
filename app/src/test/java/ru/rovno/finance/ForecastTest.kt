@@ -10,10 +10,36 @@ class ForecastTest {
     private val today=LocalDate.of(2026,12,22)
     private val data=Forecast(Period(YearMonth.from(today)),today,44000.toBigDecimal(),
         28000.toBigDecimal(),32730.toBigDecimal(),List(8) { 2000.toBigDecimal() },emptyList())
+    @Test fun breakdownReconcilesPaymentsCashAndReserve() {
+        val forecast=data.copy(spent=29000.toBigDecimal(),bookedAhead=1000.toBigDecimal(),
+            balance=11000.toBigDecimal(),scheduled=2000.toBigDecimal(),savings=1000.toBigDecimal(),
+            upcoming=900.toBigDecimal(),cushion=100.toBigDecimal())
+        val result=LimitBreakdown(forecast,SpendingMode.BALANCED)
+        assertEquals("28000",forecast.actual.exact())
+        assertEquals("5350",result.held.exact())
+        assertEquals("6650",result.free.exact())
+        assertEquals("4000",result.unfunded.exact())
+        assertEquals("665",result.advice?.exact())
+        for(mode in SpendingMode.entries) {
+            for(input in listOf(forecast,forecast.copy(balanceKnown=false,history=emptyList()),
+                forecast.copy(today=today.withDayOfMonth(30)),forecast.copy(limit=23000.toBigDecimal()),
+                forecast.copy(limit=28000.toBigDecimal()),forecast.copy(balance=200.toBigDecimal()),
+                forecast.copy(scheduled=20000.toBigDecimal()),forecast.copy(history=List(12){50.toBigDecimal()}))) {
+                val parts=LimitBreakdown(input,mode)
+                assertTrue(parts.segments.all { it.signum()>=0 })
+                assertEquals(input.actual.max(input.limit!!).exact(),parts.segments.sumOf { it }.exact())
+                if(input.days<=2 || input.planning || !input.canShowGuide || input.exhausted)
+                    assertEquals(0,parts.buffer.signum())
+                if(input.canShowGuide && !input.exhausted)
+                    assertEquals(input.allowance(mode),parts.advice)
+            }
+        }
+    }
+
     @Test fun sparsePlanAndTwoWayCarry() {
         val first=LocalDate.of(2026,4,13)
         val empty=Forecast(Period(YearMonth.from(first)),first,15000.toBigDecimal(),
-            BigDecimal.ZERO,BigDecimal.ZERO,emptyList(),emptyList())
+            BigDecimal.ZERO,50000.toBigDecimal(),emptyList(),emptyList())
         for(n in 0..6) {
             val sparse=empty.copy(history=List(n) { 20.toBigDecimal() })
             assertFalse(sparse.enough)
@@ -35,6 +61,129 @@ class ForecastTest {
         assertEquals("600",dayAfter(400).copy(history=data.history,balance=50000.toBigDecimal()).dailyGuide.exact())
         assertNull(dayAfter(400).copy(planStart=first.minusMonths(1)).carry)
     }
+    @Test fun firstIncomeActivatesTheDailyCashCap() {
+        val first=LocalDate.of(2026,4,1)
+        val plan=Forecast(Period(YearMonth.from(first)),first,15000.toBigDecimal(),
+            BigDecimal.ZERO,BigDecimal.ZERO,emptyList(),emptyList(),balanceKnown=false)
+        assertTrue(plan.planOnly)
+        assertTrue(plan.blockText(LimitBindings.caption).contains(PLAN_NOTE))
+        assertEquals("500",plan.dailyGuide.exact())
+        for(mode in SpendingMode.entries) assertEquals("500",plan.allowance(mode)?.exact())
+        val known=plan.copy(balanceKnown=true)
+        for(value in listOf("0.01","0","-100")) {
+            val row=known.copy(balance=value.toBigDecimal())
+            assertFalse(row.canShowGuide)
+            assertEquals(value=="0.01",row.almostNoCash)
+            assertEquals(0,row.dailyGuide.signum())
+            for(mode in SpendingMode.entries) assertNull(row.allowance(mode))
+        }
+        assertEquals("500",known.copy(balance=30000.toBigDecimal()).dailyGuide.exact())
+        assertEquals("10",known.copy(balance=300.toBigDecimal()).dailyGuide.exact())
+        val next=plan.copy(planStart=first,planRate=plan.dailyGuide,today=first.plusDays(1),
+            spent=400.toBigDecimal(),balance=(-400).toBigDecimal(),expensesByDay=mapOf(first to 400.toBigDecimal()))
+        assertEquals("600",next.dailyGuide.exact())
+        assertEquals("10",next.copy(balanceKnown=true,balance=290.toBigDecimal()).dailyGuide.exact())
+    }
+
+    @Test fun mandatoryPaymentsTakePriorityOverAllGuides() {
+        val loan=Debt(Entry(4,Category(1,Kind.INCOME,"Долг","",debt=true),
+            3000.toBigDecimal(),today.atStartOfDay()),"Лена",today.plusDays(1),emptyList())
+        val row=data.copy(limit=15000.toBigDecimal(),spent=1000.toBigDecimal(),balance=4000.toBigDecimal(),
+            debts=listOf(loan),scheduled=2000.toBigDecimal(),reservedDebtIds=setOf(4L))
+        val warning=PaymentWarning(5000.toBigDecimal(),1000.toBigDecimal(),true)
+        assertEquals(warning,row.paymentWarning)
+        assertEquals(warning,row.copy(reservedDebtIds=emptySet()).paymentWarning)
+        assertNull(row.copy(debts=listOf(loan.copy(due=today.plusMonths(1))),reservedDebtIds=emptySet()).paymentWarning)
+        assertEquals(warning,row.copy(scheduled=0.toBigDecimal(),spent=3000.toBigDecimal(),
+            balance=2000.toBigDecimal(),bookedAhead=2000.toBigDecimal()).paymentWarning)
+        assertEquals(warning.copy(byBalance=false),row.copy(limit=5000.toBigDecimal(),balance=9000.toBigDecimal()).paymentWarning)
+        assertEquals(warning.copy(byBalance=false),row.copy(limit=5000.toBigDecimal(),balanceKnown=false).paymentWarning)
+        assertNull(row.copy(balance=7000.toBigDecimal(),savings=3000.toBigDecimal()).paymentWarning)
+        for(blocked in listOf(row,row.copy(limit=null),row.copy(balance=5000.toBigDecimal()),row.copy(history=emptyList()),
+            row.copy(spent=17000.toBigDecimal()),row.copy(planStart=today.minusDays(1),planRate=500.toBigDecimal()))) {
+            assertFalse(blocked.canShowGuide)
+            assertEquals(0,blocked.dailyGuide.signum())
+            for(mode in SpendingMode.entries) assertNull(blocked.allowance(mode))
+            assertFalse(blocked.reserveSummary(true).any { it.isDigit() })
+        }
+    }
+
+    @Test fun shortfallsDistinguishMandatoryBillsFromOptionalSavings() {
+        val loan=Debt(Entry(4,Category(1,Kind.INCOME,"Долг","",debt=true),
+            5000.toBigDecimal(),today.atStartOfDay()),"Лена",today.plusDays(1),emptyList())
+        val row=data.copy(balance=3000.toBigDecimal(),debts=listOf(loan),scheduled=300.toBigDecimal())
+        val gap=2300.toBigDecimal()
+        for(input in listOf(row,row.copy(reservedDebtIds=setOf(4L)),row.copy(limit=null),
+            row.copy(spent=50000.toBigDecimal()),row.copy(bookedAhead=300.toBigDecimal(),scheduled=BigDecimal.ZERO,balance=2700.toBigDecimal()))) {
+            assertEquals(PaymentWarning(5300.toBigDecimal(),gap,true),input.paymentWarning)
+            for(mode in SpendingMode.entries) {
+                assertTrue(input.cashMessage(mode,false).contains(gap.limitText()))
+                assertFalse(input.cashMessage(mode,true).any { it.isDigit() })
+            }
+            assertTrue(BudgetDialogue(input).question(BudgetStep.LIMIT,false,false).contains(gap.limitText()))
+        }
+        val optional=row.copy(debts=emptyList(),savings=5000.toBigDecimal())
+        assertNull(optional.paymentWarning)
+        assertEquals(gap,optional.reserveGap)
+        assertTrue(optional.reserveSummary(false).contains(gap.limitText()))
+        assertFalse(optional.reserveSummary(true).any { it.isDigit() })
+        assertEquals(BigDecimal.ZERO,optional.copy(balance=5300.toBigDecimal()).reserveGap)
+    }
+
+    @Test fun noCashOverridesSparseBudgetCarryAndExcess() {
+        for(history in listOf(emptyList(),data.history)) for(balance in listOf(-500,0)) {
+            for(limit in listOf(null,15000.toBigDecimal(),44000.toBigDecimal())) {
+                val row=data.copy(history=history,balance=balance.toBigDecimal(),limit=limit,
+                    planStart=today.minusDays(1),planRate=500.toBigDecimal())
+                assertFalse(row.hasCash)
+                assertEquals(0,row.dailyGuide.signum())
+                assertNull(row.overrunRemaining)
+                assertNull(row.carry)
+                assertFalse(row.reserveSummary(false).contains("в день"))
+                for(mode in SpendingMode.entries) {
+                    assertNull(row.allowance(mode))
+                    val text=row.cashMessage(mode,false)
+                    assertEquals(balance<0,text.contains("500"))
+                    assertEquals(balance<0 && mode==SpendingMode.SAVE,text.contains("−"))
+                    assertFalse(row.cashMessage(mode,true).any { it.isDigit() })
+                }
+                if(row.exhausted) assertFalse(row.limitFeedback(false).contains("Базовая норма"))
+            }
+        }
+        val sparse=data.copy(history=emptyList(),balance=100.toBigDecimal())
+        assertEquals("10",sparse.dailyGuide.exact())
+        assertEquals("10",sparse.copy(planStart=today.minusDays(1),planRate=500.toBigDecimal()).dailyGuide.exact())
+    }
+
+    @Test fun exhaustedSpendingResetsEachDayAndIsCappedAfterDebits() {
+        val day=LocalDate.of(2026,4,10)
+        val over=data.copy(period=Period(YearMonth.from(day)),today=day,limit=15000.toBigDecimal(),
+            planStart=day.minusDays(3),planRate=700.toBigDecimal(),spent=15500.toBigDecimal())
+        for(history in listOf(emptyList(),data.history)) {
+            for((spent,expected) in listOf(0 to "500",100 to "400",500 to "0",800 to "0")) {
+                val row=over.copy(history=history,expensesByDay=mapOf(day to spent.toBigDecimal()))
+                assertEquals(expected,row.overrunRemaining?.exact())
+                assertEquals("500",row.copy(today=day.plusDays(1)).overrunRemaining?.exact())
+                assertNull(row.carry)
+                assertEquals(expected,row.dailyGuide.exact())
+                assertEquals("Лимит превышен",row.guideTitle(false))
+                assertEquals("500",row.copy(today=day.plusDays(1)).dailyGuide.exact())
+            }
+        }
+        val after=over.copy(expensesByDay=mapOf(day to 100.toBigDecimal()))
+        assertEquals("400",after.copy(spent=15000.toBigDecimal()).dailyGuide.exact())
+        assertEquals("20",after.copy(balance=420.toBigDecimal()).dailyGuide.exact())
+        assertTrue(after.exhaustedAdvice().contains(400.toBigDecimal().chatRubles()))
+        val year=after.copy(period=over.period.copy(yearMode=true),spent=182600.toBigDecimal(),
+            limit=182500.toBigDecimal(),balance=300000.toBigDecimal())
+        assertEquals("400",year.dailyGuide.exact())
+        assertEquals("400",year.overrunRemaining?.exact())
+        assertEquals("0",after.copy(expensesByDay=mapOf(day to 850.toBigDecimal())).overrunRemaining?.exact())
+        assertNull(after.copy(spent=15000.toBigDecimal()).overrunRemaining)
+        assertNull(after.copy(balance=(-1).toBigDecimal()).overrunRemaining)
+        assertNull(after.copy(limit=1000.toBigDecimal()).overrunRemaining)
+    }
+
     @Test fun budgetCeilingWithHistory() {
         assertEquals(10,data.days)
         assertTrue(data.enough)
@@ -118,7 +267,7 @@ class ForecastTest {
         assertTrue(goal.copy(spent=goal.limit!!).limitFeedback(false).contains("ровно"))
         assertTrue(goal.copy(spent=31000.toBigDecimal()).limitFeedback(false).contains("постепенно"))
         val scheduled=goal.copy(spent=14500.toBigDecimal(),scheduled=1500.toBigDecimal())
-        assertTrue(scheduled.limitFeedback(false).contains("в лимите"))
+        assertTrue(scheduled.limitFeedback(false).contains("В лимите не хватает 1 000 ₽"))
         assertTrue(scheduled.steps.isEmpty())
         val category=Category(31,Kind.EXPENSE,"Связь","☎")
         val today=LocalDate.of(2028,1,31)
@@ -174,6 +323,30 @@ class ForecastTest {
             assertTrue(summary,summary.contains(value.toBigDecimal().chatRubles()))
         assertFalse(budget.reserveSummary(true).any { it.isDigit() })
         assertEquals(SpendingMode.FREE,BudgetStep.PURCHASE_AMOUNT.speaker)
+    }
+
+    @Test fun simpleLimitAndCarryAreExplainedWithActualFigures() {
+        val first=LocalDate.of(2026,4,1)
+        val sparse=Forecast(Period(YearMonth.from(first)),first,null,BigDecimal.ZERO,20000.toBigDecimal(),emptyList(),emptyList())
+        val chat=BudgetDialogue(sparse)
+        assertTrue(chat.quick)
+        assertEquals("19000",chat.proposedLimit.exact())
+        chat.answer(15000.toBigDecimal())
+        val result=chat.forecast()
+        assertTrue(result.quickResult(false).replace('\u00a0',' ').contains("15 000 ₽ на 30 дней — это 500 ₽ в день"))
+        assertFalse(result.quickResult(true).any(Char::isDigit))
+        assertEquals("400",result.copy(scheduled=3000.toBigDecimal()).dailyGuide.exact())
+        val day=first.plusDays(1)
+        val row=sparse.copy(today=day,limit=15000.toBigDecimal(),spent=400.toBigDecimal(),
+            planStart=first,planRate=500.toBigDecimal(),expensesByDay=mapOf(first to 400.toBigDecimal()))
+        for(mode in SpendingMode.entries) {
+            assertEquals("600",row.dailyGuide.exact())
+            assertEquals("503.44",row.allowance(mode)?.exact())
+            val why=requireNotNull(row.carryExplanation(mode))
+            assertTrue(why.contains("500 ₽ + 100 ₽ = 600 ₽"))
+            assertTrue(why.contains("14 600 ₽ ÷ 29 дней = 503.44 ₽"))
+        }
+        assertFalse(row.reserveSummary(true).any(Char::isDigit))
     }
 
     @Test fun finalDaysIncludeToday() {

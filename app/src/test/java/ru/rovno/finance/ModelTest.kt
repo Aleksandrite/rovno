@@ -5,21 +5,21 @@ import org.junit.Test
 import java.time.LocalDate
 
 class ModelTest {
-    @Test fun brandAliasesAndUnknownLabels() {
-        for (alias in listOf("Тинькофф", "Т-Банк", "Т банк", "ТБАНК", "Tinkoff Black", "АО «Т‑Банк»")) {
-            assertEquals(R.drawable.bank_tbank, bankLogo(alias))
+    @Test fun automaticInitials() {
+        val category=Category(1,Kind.EXPENSE,"Магаз","fin:cart")
+        for (name in listOf("Магазин","Магазины","Магаз","Маркетплейсы","Маркетплейс","Кофе и рестораны")) {
+            val cat=category.copy(name=name)
+            assertEquals(R.drawable.az_17_pe,cat.initial("Продукты у дома",true))
+            assertEquals(R.drawable.az_17_pe,cat.initial(" «пятёрочка»",true))
+            assertEquals(R.drawable.az_07_yo,cat.initial("ёлка",true))
+            assertEquals(R.drawable.az_en_18_r,cat.initial("Rostics",true))
+            assertNull(cat.initial("123",true))
+            assertNull(cat.initial("  ",true))
+            assertNull(cat.initial("Rostics",false))
+            assertTrue(cat.subOptions("").isEmpty())
         }
-        for (alias in listOf("Сбер", "СБЕРБАНК", "ПАО Сбербанк России", "Sberbank")) {
-            assertEquals(R.drawable.bank_sber, bankLogo(alias))
-        }
-        assertNull(bankLogo("Новый банк"))
-        val shop = Category(1, Kind.EXPENSE, "Магазины", "🛒", listOf("К&Б"))
-        assertEquals(R.drawable.store_kb, shop.storeLogo("Красное Белое", true))
-        assertEquals(R.drawable.store_kb, shop.storeLogo("Красное и белое", true))
-        assertEquals(R.drawable.store_five, shop.storeLogo("Пятерочка", true))
-        assertNull(shop.storeLogo("Пятерочка", false))
-        assertNull(shop.copy(name="Транспорт").storeLogo("Метро", true))
-        assertEquals(1, shop.subOptions("").count { shop.storeLogo(it, true) == R.drawable.store_kb })
+        assertNull(category.copy(kind=Kind.INCOME).initial("Продукты",true))
+        assertNull(category.copy(name="Дом").initial("Продукты",true))
     }
 
     @Test fun noRoundingOrExponents() {

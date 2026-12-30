@@ -19,15 +19,20 @@ internal val Forecast.actual get()=(spent-bookedAhead).max(BigDecimal.ZERO)
 internal val Forecast.steps get()=if(veryLow) emptyList() else limit?.let { reductionSteps(actual,it) }.orEmpty()
 internal fun Period.after(count:Int)=copy(month=if(yearMode) month.plusYears(count.toLong()) else month.plusMonths(count.toLong()))
 
+internal fun Forecast.baseRemainderText():String =
+    "Сегодня потрачено ${spentToday.chatRubles()}. От базовой нормы осталось ${requireNotNull(remainingBase).chatRubles()}. Остаток на следующий день не переносится."
+
 internal fun Forecast.exhaustedAdvice():String {
+    if(!canShowGuide) return cashMessage(SpendingMode.BALANCED,false)
     val rate=requireNotNull(baseRate)
     val calculation="${requireNotNull(limit).chatRubles()} ÷ $periodDays ≈ ${rate.chatRubles()}"
-    val cap=if(cashCeiling<rate) Chat.cap(dailyGuide.chatRubles()).let { if(it.isBlank()) "" else " $it" } else ""
-    return Chat.base(calculation,cap)
+    val cap=if(cashCeiling<requireNotNull(remainingBase)) Chat.cap(dailyGuide.chatRubles()).let { if(it.isBlank()) "" else " $it" } else ""
+    return Chat.base(calculation," "+baseRemainderText()+cap)
 }
 
 internal fun Forecast.limitFeedback(hidden:Boolean):String {
     val target=requireNotNull(limit)
+    if(paymentWarning!=null && !exhausted) return cashMessage(SpendingMode.BALANCED,hidden)
     if(hidden) return Chat.hiddenLimit()
     val excess=actual-target
     if(excess.signum()<0) {
@@ -83,13 +88,35 @@ internal fun Forecast.planPreview(hidden:Boolean,page:Int=0):String {
 }
 
 internal fun Forecast.reserveSummary(hidden:Boolean):String {
+    if(!canShowGuide) return cashMessage(SpendingMode.SAVE,hidden)
     if(hidden) return Chat.hiddenSummary()
+    if(reserveGap.signum()>0) return reserveGapText()
     val parts=listOf(savings to "на накопления",upcoming to "на крупные покупки",cushion to "в запас",
         debtReserve to "на долги",scheduled to "на платежи").filter { it.first.signum()>0 }
     val split=parts.joinToString(" + ") { (sum,name) -> "${sum.chatRubles()} $name" }
     val total=if(parts.size>1) " = ${parts.sumOf { it.first }.chatRubles()}" else ""
-    val balance=if(left.signum()>0) Chat.summaryLeft(end.paymentDate(),left.chatRubles())
+    val balance=if(planOnly) "$PLAN_NOTE. После вычета резервов по плану остаётся ${left.max(BigDecimal.ZERO).chatRubles()}."
+        else if(left.signum()>0) Chat.summaryLeft(end.paymentDate(),left.chatRubles())
         else Chat.summaryEmpty()
     val summary=if(parts.isEmpty()) balance else "$split$total. $balance"
-    return Chat.summary(summary,dailyGuide.chatRubles())
+    val explanation=carryExplanation(SpendingMode.BALANCED)
+    return if(explanation!=null) "$summary\n$explanation" else Chat.summary(summary,dailyGuide.chatRubles())
+}
+
+// Explain the two ceilings with the same amounts used by the card and the sheet.
+internal fun Forecast.carryExplanation(mode:SpendingMode):String? {
+    val delta=carry ?: return null
+    val rate=planRate ?: return null
+    val advice=allowance(mode) ?: return null
+    val sign=if(delta.signum()<0) "−" else "+"
+    val raw=rate+delta
+    val transfer="С учётом переноса: ${rate.limitText()} $sign ${delta.abs().limitText()}"
+    val guide=if(raw.compareTo(dailyGuide)==0) "$transfer = ${dailyGuide.limitText()}."
+        else "$transfer. С учётом баланса и лимита доступно ${dailyGuide.limitText()}."
+    if(advice>=dailyGuide) return guide
+    val breakdown=LimitBreakdown(this,mode)
+    val why=if(advice.compareTo(breakdown.perDay)==0)
+        "Чтобы денег хватило до конца периода, делим свободный остаток: ${breakdown.free.limitText()} ÷ ${days.daysText()} = ${advice.limitText()}."
+        else "После платежей и резервов учитываем привычные траты. Совет на сегодня — ${advice.limitText()}."
+    return "$guide $why"
 }

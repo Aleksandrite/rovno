@@ -15,7 +15,7 @@ internal class DebtGroup(val records:List<Debt>) {
     }
     val principal=records.sumOf { it.first.amount }
     val remaining=records.sumOf { it.remaining }
-    val paid=principal-remaining
+    val paid=records.sumOf { it.paid }
     val dues=records.groupBy { it.due }.mapValues { (_,items) -> items.sumOf { it.remaining } }
     val multipleDates get()=dues.size>1
 }

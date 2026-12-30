@@ -108,17 +108,18 @@ internal class ReplySelection(private val sheet:Sheet,private val delivery:ChatD
         overlay.setOnClickListener { clear(true) }
         val glow=View(reply.context).apply {
             background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                IntArray(12) { tint(blue,if(it==0 || it==11) 0 else 35) })
+                IntArray(12) { tint(ChatStyle.accent,if(it==0 || it==11) 0 else 35) })
         }
         overlay.addView(glow,fill,reply.height+8.dp)
         val light=View(reply.context).apply {
             background=shape(tint(Color.WHITE,34)).apply {
-                val r=18.dp.toFloat()
-                cornerRadii=floatArrayOf(r,r,r,r,5.dp.toFloat(),5.dp.toFloat(),r,r)
+                val r=19.dp.toFloat()
+                cornerRadii=floatArrayOf(r,r,r,r,6.dp.toFloat(),6.dp.toFloat(),r,r)
             }
         }
         overlay.addView(light,reply.width,reply.height)
-        val pencil=reply.context.icon(R.drawable.ic_edit,Color.WHITE,21,36,accent).apply {
+        val pencil=reply.context.icon(R.drawable.ic_edit,Color.WHITE,21,36).apply {
+            background=ChatStyle.submit()
             elevation=4.dp.toFloat()
         }
         val target=FrameLayout(reply.context).apply {

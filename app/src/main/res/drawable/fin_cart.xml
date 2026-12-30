@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="36dp" android:height="36dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillType="evenOdd" android:pathData="M24 13L41 44M76 13L59 44" android:strokeWidth="13" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:startX="24" android:startY="13" android:endX="24" android:endY="44">
+                <item android:offset="0" android:color="#ffffff"/>
+                <item android:offset="0.38" android:color="#e7e1ef"/>
+                <item android:offset="1" android:color="#beb7cd"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd" android:pathData="M9 49H91L82 81Q80 92 68 92H32Q20 92 18 81ZM34.0 59h0.0a3.5 3.5 0 0 1 3.5 3.5v14.0a3.5 3.5 0 0 1 -3.5 3.5h0.0a3.5 3.5 0 0 1 -3.5 -3.5v-14.0a3.5 3.5 0 0 1 3.5 -3.5ZM50.0 59h0.0a3.5 3.5 0 0 1 3.5 3.5v14.0a3.5 3.5 0 0 1 -3.5 3.5h0.0a3.5 3.5 0 0 1 -3.5 -3.5v-14.0a3.5 3.5 0 0 1 3.5 -3.5ZM66.0 59h0.0a3.5 3.5 0 0 1 3.5 3.5v14.0a3.5 3.5 0 0 1 -3.5 3.5h0.0a3.5 3.5 0 0 1 -3.5 -3.5v-14.0a3.5 3.5 0 0 1 3.5 -3.5Z" android:strokeWidth="0.8" android:strokeColor="#65ffffff" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="25" android:startY="49" android:endX="38" android:endY="92">
+                <item android:offset="0" android:color="#beb7cd"/>
+                <item android:offset="0.39" android:color="#e7e1ef"/>
+                <item android:offset="0.85" android:color="#beb7cd"/>
+                <item android:offset="1" android:color="#d6cfe0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd" android:pathData="M12 37h76a8 8 0 0 1 8 8v0a8 8 0 0 1 -8 8h-76a8 8 0 0 1 -8 -8v0a8 8 0 0 1 8 -8Z" android:strokeWidth="1" android:strokeColor="#65ffffff" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="4" android:startY="37" android:endX="4" android:endY="53">
+                <item android:offset="0" android:color="#ffffff"/>
+                <item android:offset="0.44" android:color="#e7e1ef"/>
+                <item android:offset="1" android:color="#d6cfe0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

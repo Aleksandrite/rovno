@@ -66,7 +66,7 @@ class MapAndTripTest {
         Ledger(ctx,"old.db").use { db ->
             val updated=db.mappedEntry(id)!!
             assertEquals(tag,updated.geotag)
-            assertTrue(updated.category.subOptions("").containsAll(listOf("Обед","Яблонька")))
+            assertEquals(listOf("Обед"),updated.category.subOptions(""))
             val pin=MapPoint(51.50011,46.00012)
             db.setPin(id,pin)
             db.saveEntry(db.history().single().copy(amount="15.777".toBigDecimal()))
@@ -87,16 +87,12 @@ class MapAndTripTest {
         execSQL("INSERT INTO expense_location SELECT movement_id,latitude,longitude,accuracy_m,captured_ms FROM temp_location")
     }
 
-    @Test fun aliasesAreScopedToDiningAndFollowIconSetting() {
-        val dining=Category(17,Kind.EXPENSE,"Кофе и рестораны","☕")
-        for (shop in restaurants) for (value in listOf(shop.title)+shop.aliases.toList()) {
-            assertEquals(shop.logo,dining.storeLogo(value,true))
-            assertNull(dining.storeLogo(value,false))
-            assertNull(dining.copy(name="Дом").storeLogo(value,true))
-        }
-        assertEquals(R.drawable.store_rostics,dining.storeLogo("Rostic${96.toChar()}s",true))
-        assertEquals(R.drawable.store_tochka,dining.storeLogo("Вкус очка",true))
-        assertEquals(R.drawable.store_burger,dining.storeLogo("Бургер Кинг",true))
+    @Test fun restaurantInitialsUseActualSpelling() {
+        val dining=Category(17,Kind.EXPENSE,"Кофе и рестораны","fin:burger")
+        assertEquals(R.drawable.az_en_18_r,dining.initial("Rostic’s",true))
+        assertEquals(R.drawable.az_12_ka,dining.initial("КФС",true))
+        assertEquals(R.drawable.az_en_11_k,dining.initial("KFC",true))
+        assertNull(dining.initial("Rostics",false))
     }
 
     @Test fun renameAffectsOnlyOneCategoryAndTripsRoundTripThroughCsv() {

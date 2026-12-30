@@ -48,20 +48,25 @@ internal class ChatDelivery(private val sheet:Sheet,private val timeline:ChatTim
         }
     }
 
-    fun deliver(afterReply:Boolean) {
+    fun deliver(afterReply:Boolean,schedule:List<Long>?=null,done:()->Unit={}) {
         if(messages.isEmpty()) {
             timeline.finish()
+            done()
             return
         }
         val turn=generation
         val last=body.indexOfChild(messages.last().group)
         val controls=(last+1 until body.childCount).map { body.getChildAt(it) }
         val queue=mutableListOf<Pair<SpendingMode,()->Unit>>()
+        val now=System.currentTimeMillis()
+        val sent=schedule?.takeWhile { it in 1..now }?.size ?: 0
+        var position=0
         for((mode,group,bubbles) in messages) {
             val parts=(0 until bubbles.childCount).map { bubbles.getChildAt(it) }
-            body.removeView(group)
-            bubbles.removeAllViews()
+            if(position>=sent) body.removeView(group)
             parts.forEachIndexed { index,part ->
+                if(position++<sent) return@forEachIndexed
+                bubbles.removeView(part)
                 queue.add(mode to {
                     if(index==0) body.addView(group)
                     bubbles.addView(part)
@@ -69,8 +74,13 @@ internal class ChatDelivery(private val sheet:Sheet,private val timeline:ChatTim
                 })
             }
         }
-        controls.forEach { body.removeView(it) }
         messages.clear()
+        if(queue.isEmpty()) {
+            timeline.finish()
+            done()
+            return
+        }
+        controls.forEach { body.removeView(it) }
         timeline.finish()
 
         fun later(delay:Long,action:()->Unit) {
@@ -78,27 +88,38 @@ internal class ChatDelivery(private val sheet:Sheet,private val timeline:ChatTim
                 if(turn==generation && sheet.showing) action()
             },delay)
         }
-        fun show(index:Int) {
+        fun show(index:Int,typing:Long=Chat.typingMs) {
             val (mode,append)=queue[index]
             fun reveal() {
                 append()
                 timeline.reveal()
                 sheet.scrollToLatest(smooth=true)
                 if(index<queue.lastIndex) later(Chat.pauseMs) { show(index+1) }
-                else if(controls.isNotEmpty()) later(Chat.answersMs) {
-                    controls.forEach { body.addView(it); appear(it) }
-                    sheet.scrollToLatest(smooth=true)
+                else {
+                    done()
+                    if(controls.isNotEmpty()) later(Chat.answersMs) {
+                        controls.forEach { body.addView(it); appear(it) }
+                        sheet.scrollToLatest(smooth=true)
+                    }
                 }
             }
             if(index==0 && !afterReply) reveal()
             else {
                 val line=body.put(indicator(mode),top=if(index==0) 10 else 4)
                 sheet.scrollToLatest(smooth=true)
-                later(Chat.typingMs) {
+                later(typing) {
                     body.removeView(line)
                     reveal()
                 }
             }
+        }
+        if(schedule!=null) {
+            // Resume even in the middle of a multi-bubble reply. No tick animation
+            // for a choice already sent before the sheet opened.
+            val remaining=if(schedule[sent]>0) (schedule[sent]-now).coerceAtLeast(0L)
+                else Chat.typingMs+Chat.pauseMs
+            later((remaining-Chat.typingMs).coerceAtLeast(0L)) { show(0,minOf(remaining,Chat.typingMs)) }
+            return
         }
         val reply=if(afterReply) timeline.lastReply() else null
         if(reply==null) show(0) else {

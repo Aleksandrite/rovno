@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="36dp" android:height="36dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillType="evenOdd" android:pathData="M30 22Q30 18 36 17L85 7V29L30 39Z" android:strokeWidth="1.125" android:strokeColor="#65ffffff" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="7" android:startY="7" android:endX="93" android:endY="93">
+                <item android:offset="0.0" android:color="#ffffff"/>
+                <item android:offset="1.0" android:color="#beb7cd"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd" android:pathData="M34 28V77M81 22V67" android:strokeWidth="9.0" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:startX="7" android:startY="7" android:endX="93" android:endY="7">
+                <item android:offset="0.0" android:color="#ffffff"/>
+                <item android:offset="1.0" android:color="#d7d1e2"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd" android:pathData="M21.0 61.0h0.0a16.0 16.0 0 0 1 16.0 16.0v0.0a16.0 16.0 0 0 1 -16.0 16.0h0.0a16.0 16.0 0 0 1 -16.0 -16.0v0.0a16.0 16.0 0 0 1 16.0 -16.0Z" android:strokeWidth="1.125" android:strokeColor="#65ffffff" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="5.0" android:startY="93.0" android:endX="37.0" android:endY="61.0">
+                <item android:offset="0.0" android:color="#fcf9ff"/>
+                <item android:offset="0.5" android:color="#c4bed4"/>
+                <item android:offset="1.0" android:color="#e7e1ef"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillType="evenOdd" android:pathData="M68.0 51.0h0.0a16.0 16.0 0 0 1 16.0 16.0v0.0a16.0 16.0 0 0 1 -16.0 16.0h0.0a16.0 16.0 0 0 1 -16.0 -16.0v0.0a16.0 16.0 0 0 1 16.0 -16.0Z" android:strokeWidth="1.125" android:strokeColor="#65ffffff" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="52.0" android:startY="83.0" android:endX="84.0" android:endY="51.0">
+                <item android:offset="0.0" android:color="#fcf9ff"/>
+                <item android:offset="0.5" android:color="#c4bed4"/>
+                <item android:offset="1.0" android:color="#e7e1ef"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

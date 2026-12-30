@@ -33,6 +33,8 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
     buildList { while (moveToNext()) add(read()) }
 }
 
+private const val CUSTOM_LIST = 2
+
 class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 16) {
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -72,19 +74,19 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             val kind = if (income) Kind.INCOME else Kind.EXPENSE
             db.insertOrThrow("category", null, Category(0, kind, title, icon, subs.split('|'), shopping).fields())
         }
-        seed("Покупки", "🛍️", "Магазин|Маркетплейс|Для дома", shopping = true)
-        seed("Продукты", "🛒", "Супермаркет|Рынок", shopping = true)
-        seed("Кафе", "🍔", "Кофе|Ресторан|Доставка")
-        seed("Транспорт", "🚕", "Такси|Проезд|Топливо")
-        seed("Дом", "🏠", "Аренда|ЖКХ|Ремонт")
-        seed("Здоровье", "💊", "Аптека|Врач")
-        seed("Досуг", "🎬", "Кино|Спорт|Подписки")
-        seed("Прочее", "📦", "Услуги")
-        seed("Зарплата", "💼", "Аванс|Оклад|Премия", true)
-        seed("Подработка", "💻", "Проект|Консультация", true)
-        seed("Подарки", "🎁", "Семья|Друзья", true)
-        seed("Прочее", "💰", "Проценты|Кешбэк|Возврат", true)
-        seed("Связь", "📱", "")
+        seed("Покупки", "fin:bag", "Магазин|Маркетплейс|Для дома", shopping = true)
+        seed("Продукты", "fin:cart", "Супермаркет|Рынок", shopping = true)
+        seed("Кафе", "fin:burger", "Кофе|Ресторан|Доставка")
+        seed("Транспорт", "fin:taxi", "Такси|Проезд|Топливо")
+        seed("Дом", "fin:house", "Аренда|ЖКХ|Ремонт")
+        seed("Здоровье", "fin:pill", "Аптека|Врач")
+        seed("Досуг", "fin:film", "Кино|Спорт|Подписки")
+        seed("Прочее", "fin:box", "Услуги")
+        seed("Зарплата", "fin:work", "Аванс|Оклад|Премия", true)
+        seed("Подработка", "fin:laptop", "Проект|Консультация", true)
+        seed("Подарки", "fin:gift", "Семья|Друзья", true)
+        seed("Прочее", "fin:percent", "Проценты|Кешбэк|Возврат", true)
+        seed("Связь", "fin:phone", "")
         createShortcuts(db)
         createReceipts(db)
         createDebts(db)
@@ -140,28 +142,24 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             db.createTrips()
             // Existing custom lists should also receive the new choices, once.
             db.rawQuery("SELECT * FROM category WHERE custom_subs=1",null).readRows { category() }
-                .filter { it.isTravel() || it.isDining() }.forEach { cat ->
+                .filter { it.isTravel() }.forEach { cat ->
                     val options = cat.copy(customSubs=false).subOptions("")
                     db.update("category",values("subs" to options.joinToString("\n")),"id=?",arrayOf(cat.id.toString()))
                 }
         }
-        if (oldVersion < 15) addMobileOperators(db)
+        if (oldVersion < 15) ensureMobileCategory(db)
         if (oldVersion < 16) db.createTileOrder()
     }
 
-    // Merge once so later removals via the subcategory editor stay removed.
-    internal fun addMobileOperators(db: SQLiteDatabase) {
+    // Keep the mobile category for old ledgers without adding any carriers.
+    internal fun ensureMobileCategory(db: SQLiteDatabase) {
         val expenses = db.rawQuery("SELECT * FROM category WHERE kind='EXPENSE'",null).readRows { category() }
         val mobile = expenses.filter { it.isMobile() }
         // Older default ledgers offered Связь only under Прочее. Leave those transactions in place.
         if (mobile.isEmpty() && expenses.any {
                 !it.archived && !it.customSubs && it.name=="Прочее" && "Связь" in it.subcategories
             }) {
-            db.insertOrThrow("category",null,Category(0,Kind.EXPENSE,"Связь","📱").fields())
-        }
-        for (cat in mobile.filter { it.customSubs }) {
-            val options = cat.copy(customSubs=false).subOptions("")
-            db.update("category",values("subs" to options.joinToString("\n")),"id=?",arrayOf(cat.id.toString()))
+            db.insertOrThrow("category",null,Category(0,Kind.EXPENSE,"Связь","fin:phone").fields())
         }
     }
 
@@ -176,7 +174,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
                 arrayOf(kind.name)).readRows { category() }.firstOrNull { it.debt || it.name.isDebtName() }
             if (category != null) {
                 db.update("category",values("debt" to true),"id=?",arrayOf(category.id.toString()))
-            } else db.insertOrThrow("category",null,Category(0,kind,"Долг","🤝",debt = true).fields())
+            } else db.insertOrThrow("category",null,Category(0,kind,"Долг","fin:debt",debt = true).fields())
         }
     }
 
@@ -185,7 +183,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         val hasMarket = db.rawQuery("SELECT title FROM category WHERE kind='EXPENSE'", null)
             .readRows { getString(0) }.any { it.isMarketName() }
         if (!hasMarket) {
-            val market = Category(0, Kind.EXPENSE, "Маркетплейсы", "🛍️", shopping = true)
+            val market = Category(0, Kind.EXPENSE, "Маркетплейсы", "fin:bag", shopping = true)
             db.insertOrThrow("category", null, market.fields())
         }
     }
@@ -238,13 +236,17 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         return annual to monthly
     }
 
-    private fun Category.fields() = values("kind" to kind.name, "title" to name, "icon" to icon,
+    private fun Category.fields() = values("kind" to kind.name, "title" to name, "icon" to categoryIconId(icon,name,kind),
         "subs" to subcategories.joinToString("\n"), "shopping" to shopping,
-        "custom_subs" to customSubs, "debt" to (debt || name.isDebtName()))
+        "custom_subs" to (if(customSubs) CUSTOM_LIST.toLong() else 0L), "debt" to (debt || name.isDebtName()))
 
+    // 0 = built-in, 1 = legacy editor (copied suggestions), 2 = explicit names only.
+    // Older readers already treat any non-zero value as custom.
     internal fun Cursor.category(start: Int = 0) = Category(getLong(start), Kind.valueOf(getString(start + 1)),
-        getString(start + 2), getString(start + 3), getString(start + 4).split('\n').filter(String::isNotBlank),
+        getString(start + 2), categoryIconId(getString(start + 3),getString(start + 2),Kind.valueOf(getString(start + 1))),
+        getString(start + 4).split('\n').filter(String::isNotBlank),
         getInt(start + 5) != 0, getInt(start + 6) != 0, getInt(start + 7) != 0, getInt(start + 8) != 0)
+        .let { if(getInt(start + 7)==1) it.withoutLegacySuggestions() else it }
 
     fun saveCategory(
         category: Category, since: YearMonth = YearMonth.now(), plan: BigDecimal? = null,

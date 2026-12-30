@@ -78,19 +78,7 @@ private class CsvReader(reader: Reader) {
 
 private fun csvCategory(name: String, kind: Kind, icon: String, shopping: Boolean): Category {
     val lower = name.lowercase(russian)
-    val symbol = when (lower) {
-        "магазин", "продукты" -> "🛒"
-        "маркетплейсы", "покупки" -> "🛍️"
-        "аптека" -> "💊"
-        "кофе и рестораны" -> "🍔"
-        "проезд", "поездки" -> "🚌"
-        "одежда" -> "👕"
-        "связь" -> "📱"
-        "подарки" -> "🎁"
-        "переводы" -> "💸"
-        else -> if (kind == Kind.INCOME) "💰" else "📦"
-    }
-    return Category(0, kind, name, icon.ifBlank { symbol }, shopping = shopping ||
+    return Category(0, kind, name, categoryIconId(icon,name,kind), shopping = shopping ||
         (kind == Kind.EXPENSE && lower in setOf("магазин", "покупки", "продукты", "маркетплейсы")))
 }
 

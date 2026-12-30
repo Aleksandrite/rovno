@@ -137,7 +137,7 @@ internal fun readCopy(bytes: ByteArray, key: ByteArray, destination: Ledger? = n
         val totals = verifyTotals()
         require(totals.first==info.rows && totals.second.compareTo(info.balance)==0)
         if(schema<14) destination.migrateTransfers(this)
-        if(schema<15) destination.addMobileOperators(this)
+        if(schema<15) destination.ensureMobileCategory(this)
         destination.checkSavings()
         destination.schedules()
         destination.preferences()

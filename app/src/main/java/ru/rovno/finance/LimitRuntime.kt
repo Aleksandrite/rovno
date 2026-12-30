@@ -70,10 +70,12 @@ internal fun Forecast.blockText(pattern:String,advice:BigDecimal?=null)=marker.r
         "потолок" -> cashCeiling.limitText()
         "совет" -> advice?.limitText() ?: "—"
         "статус" -> when {
+            exhausted && spentToday.signum()>0 && remainingBase!!<=cashCeiling -> "Остаток нормы на сегодня"
             exhausted && dailyGuide==baseRate -> "Базовая норма"
             exhausted && dailyGuide==cashCeiling -> "С учётом баланса"
             exhausted -> "Расчёт на день"
             limit==null -> "Лимит не задан"
+            planOnly -> PLAN_NOTE
             planning -> "Плановая норма"
             else -> "В лимите"
         }

@@ -32,7 +32,7 @@ internal class ExpenseMapView(
     private var camera = MapCamera(points.first().location.pin.project(),17.8,0,0,dp)
     private var pins = points.map { it.location.pin.project() }
     private val nearby = points.map { it.location.searchArea(it.sub) }
-    private val icons = mutableMapOf<Int,android.graphics.drawable.Drawable>()
+    private val icons = mutableMapOf<SubIcon,android.graphics.drawable.Drawable>()
     private var changed = false
     val hasFrame get() = frame != null
     val center get() = camera.center.point()
@@ -254,19 +254,16 @@ internal class ExpenseMapView(
         inkPen.style=Paint.Style.FILL
         val cx=left+17*dp
         val cy=badge.centerY()
-        val logo=category.storeLogo(expense.sub,host.preferences.storeIcons)
+        val symbol=category.subIcon(expense.sub,host.preferences.storeIcons)
         if (multi) {
             canvas.drawCircle(cx,cy,11*dp,inkPen)
             inkPen.color=surface
             inkPen.textSize=if(target.items.size>99) 9*dp else 12*dp
             canvas.drawText(if(target.items.size>99) "99+" else target.items.size.toString(),cx,cy-(inkPen.ascent()+inkPen.descent())/2,inkPen)
-        } else if (logo!=null) {
-            val icon=icons.getOrPut(logo) { requireNotNull(context.getDrawable(logo)) }
+        } else {
+            val icon=icons.getOrPut(symbol) { symbol.drawable(context) }
             icon.setBounds((cx-11*dp).roundToInt(),(cy-11*dp).roundToInt(),(cx+11*dp).roundToInt(),(cy+11*dp).roundToInt())
             icon.draw(canvas)
-        } else {
-            inkPen.textSize=16*dp
-            context.drawEmoji(canvas,category.icon,cx,cy,inkPen)
         }
         inkPen.textSize=13*dp
         if (inkPen.measureText(amount) > w-42*dp) inkPen.textSize *= (w-42*dp)/inkPen.measureText(amount)

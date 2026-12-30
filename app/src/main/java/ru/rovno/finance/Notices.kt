@@ -7,7 +7,7 @@ import android.view.*
 import android.widget.*
 import java.time.LocalDate
 
-internal val noticeTint get() = surface
+internal val noticeTint get() = FinanceStyle.bar
 internal val noticeBackground get() = backdrop
 internal const val NOTICE_HEIGHT_DP = 48
 
@@ -61,8 +61,8 @@ private fun MainActivity.noticeStrip(n:Int) = row().apply {
     gravity = Gravity.CENTER
     val color=if(n>0) ink else muted
     put(icon(R.drawable.ic_bell,color,21),21.dp,21.dp)
-    put(label(caption,15,color,true),wrap,left=10)
-    if(n>0) put(View(context).apply { background=shape(0xffff4141.toInt(),5) },7.dp,7.dp,left=10)
+    put(label(caption,14,color,true).financeFont(),wrap,left=10)
+    if(n>0) put(View(context).apply { background=shape(0xffff94a0.toInt(),5) },7.dp,7.dp,left=10)
 }
 
 // Only the lower edge travels. The page under it and the notification text stay in place.
@@ -114,55 +114,19 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
 
     private fun attach() {
         val scroll=ScrollView(host).apply { addView(host.noticeCards(items),fill,wrap) }
-        val home=host.content.getChildAt(0)
-        val shade=android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK)
-        var down=0f
-        var leaving=false
-        fun shift(y:Float) {
-            down=y.coerceIn(0f,height.toFloat())
-            layer?.translationY=down-(1f-fraction)*travel
-            shade.setBounds(0,home.scrollY,home.width,home.scrollY+home.height)
-            shade.alpha=(153*(1f-down/height)).toInt()
-        }
-        fun finish(close:Boolean,speed:Float=0f) {
-            stop()
-            leaving=close
-            motion=pullAnimation(down,if(close) height.toFloat() else 0f,::shift).apply {
-                if(close) followRelease(height-down,speed)
-                addListener(object:AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation:Animator) {
-                        motion=null
-                        home.overlay.remove(shade)
-                        if(host.noticeDrawer!==this@NoticeDrawer) return
-                        if(close) {
-                            host.noticesOpen=false
-                            host.syncStatusBar()
-                            fraction=0f
-                            detach()
-                        } else if(fraction<1f) settle(true)
-                    }
-                })
-            }
-            motion?.start()
-        }
         val frame=object:FrameLayout(host) {
             private var lowerHandle=false
             private val pull=SheetPull(this,scroll,{
                 stop()
                 pulled=null
-                home.overlay.add(shade)
-                down
-            },::shift,::finish)
+                travel*(1f-fraction)
+            },{ distance -> display(1f-distance/travel) },upward=true) { close,speed ->
+                settle(!close,speed)
+            }
             override fun dispatchTouchEvent(event:MotionEvent):Boolean {
-                if(leaving) return true
-                // The original lower handle still supports swiping the curtain up.
                 if(event.actionMasked==MotionEvent.ACTION_DOWN) lowerHandle=event.y>=footer.top
                 if(lowerHandle) return super.dispatchTouchEvent(event)
                 return pull.dispatch(event) { super.dispatchTouchEvent(it) }
-            }
-            override fun onDetachedFromWindow() {
-                home.overlay.remove(shade)
-                super.onDetachedFromWindow()
             }
         }
         layer=frame
@@ -189,10 +153,6 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
                 put(host.icon(R.drawable.ic_close,ink,21),21.dp,21.dp)
                 put(host.label("Закрыть",16,ink,true),wrap,left=9)
                 bind(true)
-                setOnClickListener {
-                    home.overlay.add(shade)
-                    finish(true)
-                }
             }
             addView(close,FrameLayout.LayoutParams(wrap,48.dp,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin=14.dp
@@ -205,7 +165,7 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
         host.content.addView(frame,fill,fill)
         strip.alpha=0f
         frame.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->
-            if(layer===frame && down==0f) display(pulled?.div(travel) ?: fraction)
+            if(layer===frame) display(pulled?.div(travel) ?: fraction)
         }
     }
 
@@ -231,7 +191,7 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
     fun restore() { display(1f) }
     fun close() { settle(false) }
 
-    private fun settle(open:Boolean) {
+    private fun settle(open:Boolean,speed:Float=0f) {
         stop()
         if(host.noticeDrawer!==this@NoticeDrawer || (layer==null && !open)) return
         pulled=null
@@ -240,6 +200,7 @@ internal class NoticeDrawer(private val host:MainActivity,private val items:List
         val target=if(open) 1f else 0f
         display(fraction)
         motion=pullAnimation(fraction,target,::display).apply {
+            if(!open && speed>0f) followRelease(travel*fraction,speed)
             addListener(object:AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation:Animator) {
                     motion=null
@@ -295,7 +256,13 @@ private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
                 breakStrategy=android.text.Layout.BREAK_STRATEGY_SIMPLE
                 hyphenationFrequency=android.text.Layout.HYPHENATION_FREQUENCY_NONE
             },top=4)
-            card.put(icon(if(item.rule!=null) R.drawable.ic_history else if(item.debt==null) R.drawable.ic_shield else R.drawable.ic_debts,blue,23,44,field),44.dp,44.dp,left=12)
+            val mark=when {
+                item.rule?.paymentArt=="fin:web" -> FinanceGlass(card.context,"fin:web")
+                item.rule!=null -> icon(R.drawable.ic_history,blue,23,44,field)
+                item.debt==null -> icon(R.drawable.ic_shield,blue,23,44,field)
+                else -> icon(R.drawable.ic_debts,blue,23,44,field)
+            }
+            card.put(mark,44.dp,44.dp,left=12)
         }
     }
 }

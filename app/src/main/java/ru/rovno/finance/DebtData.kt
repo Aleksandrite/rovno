@@ -8,7 +8,8 @@ internal fun String.isDebtName() = trim().lowercase(russian) in setOf("долг"
 internal data class Debt(val first: Entry, val person: String, val due: LocalDate?, val payments: List<Entry>) {
     val borrowed = first.category.kind == Kind.INCOME
     val paid = payments.sumOf { it.amount }
-    val remaining = first.amount - paid
+    val remaining = (first.amount - paid).max(java.math.BigDecimal.ZERO)
+    val overpaid = (paid - first.amount).max(java.math.BigDecimal.ZERO)
     val closed = remaining.signum() == 0
     val direction get() = if (borrowed) "Я должен" else "Мне должны"
     val paymentKind get() = if (borrowed) Kind.EXPENSE else Kind.INCOME
@@ -53,7 +54,6 @@ internal fun Ledger.saveDebtMovement(entry: Entry, person: String, due: LocalDat
             throw UserError("Срок возврата не может быть раньше даты долга")
         if (existing != null) {
             require(kind == existing.first.category.kind)
-            if (entry.amount < existing.paid) throw UserError("Уже возвращено ${existing.paid.rubles()}")
             if (existing.payments.any { it.time < entry.time })
                 throw UserError("Дата долга позже первого возврата")
         }
@@ -63,8 +63,7 @@ internal fun Ledger.saveDebtMovement(entry: Entry, person: String, due: LocalDat
         if (entry.time < debt.first.time) throw UserError("Возврат раньше даты долга")
         val previous = debt.payments.firstOrNull { it.id == entry.id }
         if (entry.id != 0L && previous == null) throw UserError("Возврат больше не существует")
-        val limit = debt.remaining + (previous?.amount ?: java.math.BigDecimal.ZERO)
-        if (entry.amount > limit) throw UserError("Доступно к возврату ${limit.rubles()}")
+        if (entry.id == 0L && debt.closed) throw UserError("Долг уже погашен")
     }
     val category = if (entry.category.id > 0) entry.category else {
         categories().firstOrNull { !it.archived && it.kind == kind && it.debt }

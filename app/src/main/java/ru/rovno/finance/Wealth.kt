@@ -25,7 +25,7 @@ private const val GEM = "💎"
 
 internal class FinancePattern(private val host:View,level:Decoration):android.graphics.drawable.Drawable() {
     private val symbols = listOf(CASH,CROWN,GEM).take(level.ordinal-1)
-    private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha=26 }
+    private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha=8 }
     override fun draw(canvas:Canvas) {
         val pitch=62.dp
         for(row in 0..bounds.height()/pitch) {
@@ -49,7 +49,7 @@ internal class FinancePattern(private val host:View,level:Decoration):android.gr
 
 internal class BalanceFrame(context:Context,private val card:View,val level:Decoration):FrameLayout(context) {
     private val art=WealthArt()
-    private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha=40 }
     init {
         addView(card,LayoutParams(fill,wrap).apply { setMargins(14.dp,26.dp,14.dp,12.dp) })
     }

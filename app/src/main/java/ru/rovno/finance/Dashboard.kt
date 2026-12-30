@@ -50,6 +50,24 @@ fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = 
 private fun MainActivity.periodSheet() {
     val sheet = Sheet(this, "Выбор периода")
     var year = period.month.year
+    var annual = period.yearMode
+    val monthsGrid=column()
+    val yearAction=button("Выбрать год",true) {
+        sheet.close()
+        selectPeriod(Period(period.month.withYear(year),true))
+    }
+    val now=button(if (annual) "Текущий год" else "Текущий месяц") {
+        sheet.close()
+        selectPeriod(Period(yearMode=annual))
+    }
+    if(page==Page.HOME) {
+        sheet.body.put(segment(listOf("Месяц","Год"),if(annual) 1 else 0) { i ->
+            annual=i==1
+            monthsGrid.visibility=if(annual) View.GONE else View.VISIBLE
+            yearAction.visibility=if(annual) View.VISIBLE else View.GONE
+            now.text=if(annual) "Текущий год" else "Текущий месяц"
+        },top=12)
+    }
     val row = sheet.body.put(row(), top = 14)
     val title = label(year.toString(), 22, ink, true, Gravity.CENTER)
     fun shift(by: Int) {
@@ -59,38 +77,55 @@ private fun MainActivity.periodSheet() {
     row.put(roundButton(R.drawable.ic_back, "Предыдущий год", { shift(-1) }), 40.dp, 40.dp)
     row.put(title, 0, wrap, 1f)
     row.put(roundButton(R.drawable.ic_next, "Следующий год", { shift(1) }), 40.dp, 40.dp)
-    if (period.yearMode) {
-        sheet.body.put(button("Выбрать год", true) {
-            sheet.close()
-            selectPeriod(period.copy(month = period.month.withYear(year)))
-        }, top = 20)
-    } else {
-        for (i in 0..3) {
-            val line = sheet.body.put(row(), top = 10)
-            for (j in 1..3) {
-                val m = i * 3 + j
-                line.put(button(months[m - 1], m == period.month.monthValue) {
-                    sheet.close()
-                    selectPeriod(Period(YearMonth.of(year, m)))
-                }.apply { textSize = 14f; pad(2, 8) }, 0, wrap, 1f, left = if (j == 1) 0 else 6)
-            }
+    sheet.body.put(yearAction,top=20)
+    sheet.body.put(monthsGrid)
+    yearAction.visibility=if(annual) View.VISIBLE else View.GONE
+    monthsGrid.visibility=if(annual) View.GONE else View.VISIBLE
+    for (i in 0..3) {
+        val line = monthsGrid.put(row(), top = 10)
+        for (j in 1..3) {
+            val m = i * 3 + j
+            line.put(button(months[m - 1], m == period.month.monthValue) {
+                sheet.close()
+                selectPeriod(Period(YearMonth.of(year, m)))
+            }.apply { textSize = 14f; pad(2, 8) }, 0, wrap, 1f, left = if (j == 1) 0 else 6)
         }
     }
-    sheet.body.put(button(if (period.yearMode) "Текущий год" else "Текущий месяц") {
-        sheet.close()
-        selectPeriod(Period(yearMode = period.yearMode))
-    }, top = 12)
+    sheet.body.put(now,top=12)
     sheet.show()
 }
 
-private const val BANK_CARD_STYLES=false
+private fun MainActivity.financeHeader()=column().apply {
+    setPadding(15.dp,9.dp,15.dp,12.dp)
+    val title=put(row().apply { minimumHeight=48.dp })
+    title.put(figure("Финансы",28).financeFont(750).single(),0,wrap,1f,left=5)
+    val date=title.put(row().apply {
+        minimumHeight=46.dp
+        tap { periodSheet() }
+        setOnTouchListener(object:View.OnTouchListener {
+            private var x=0f
+            override fun onTouch(v:View,e:android.view.MotionEvent):Boolean {
+                if(e.actionMasked==android.view.MotionEvent.ACTION_DOWN) x=e.x
+                if(e.actionMasked==android.view.MotionEvent.ACTION_UP && kotlin.math.abs(e.x-x)>32.dp) {
+                    v.isPressed=false
+                    selectPeriod(period.shift(if(e.x<x) 1L else -1L))
+                    return true
+                }
+                return false
+            }
+        })
+    },wrap,wrap,left=4)
+    date.put(figure(period.title,14,ink).financeFont(650).single().apply {
+        maxWidth=(resources.configuration.screenWidthDp*.33f).toInt().dp
+    },wrap)
+    date.put(icon(R.drawable.ic_down,FinanceStyle.secondary,16),16.dp,16.dp,left=5)
+    title.put(privacy.eye(),42.dp,42.dp,left=10)
+}
+
 
 fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: String, card: Card? = null): View {
-    val look = if(!BANK_CARD_STYLES) BalanceStyle.GRAPHITE else when (card?.bank?.let(::bankLogo)) {
-        R.drawable.bank_tbank -> BalanceStyle.BLACK
-        R.drawable.bank_sber -> BalanceStyle.SILVER
-        else -> BalanceStyle.GRAPHITE
-    }
+    if(page==Page.HOME) return financeBalance(totals,amount,caption,card)
+    val look = BalanceStyle.GRAPHITE
     return BalancePanel(this, look).apply {
         val graphite=look==BalanceStyle.GRAPHITE
         if(graphite) pad(16,16) else pad(18,17)
@@ -128,7 +163,7 @@ fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: Strin
     }
 }
 
-internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:Forecast?): View = header(true).apply {
+internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:Forecast?): View = financeHeader().apply {
     val pageContent = this
     val caption = if (period.yearMode) "Баланс на конец года" else "Баланс на конец месяца"
     val balance=report.closing.balance
@@ -137,33 +172,33 @@ internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:F
     val level=decoration(balance,showDecor,privacy.hidden)
     if(level>=Decoration.COINS) background=FinancePattern(this,level)
     val frame=put(BalanceFrame(context,card,level))
-    (frame.layoutParams as LinearLayout.LayoutParams).setMargins(-14.dp,0,-14.dp,-12.dp)
+    (frame.layoutParams as LinearLayout.LayoutParams).setMargins(-14.dp,(-22).dp,-14.dp,(-12).dp)
     val cards=FinanceCards(this@home)
     val visible=cards.visible(forecast!=null)
     val arrangement=cards.group(visible)
     for (block in visible) {
         if(block==FinanceCard.GUIDE) {
             val guide=requireNotNull(forecast)
-            cards.bind(arrangement,block,put(forecastPanel(guide),top=14),defaultTitle=guide.guideTitle(privacy.hidden))
+            cards.bind(arrangement,block,put(forecastPanel(guide),top=10),defaultTitle=guide.guideTitle(privacy.hidden))
             continue
         }
         if(block==FinanceCard.SCHEDULE) {
-            cards.bind(arrangement,block,put(schedulePanel(rules),top=14))
+            cards.bind(arrangement,block,put(schedulePanel(rules),top=10))
             continue
         }
         val kind=requireNotNull(block.kind)
-        val group = put(panel().apply { pad(9, 12) }, top = 14)
+        val group = put(panel().apply { background=FinanceStyle.panel(); pad(9, 12) }, top = 10)
         val section = group.put(row().apply { pad(5, 0) })
         val fold = section.put(row().apply {
             minimumHeight = 42.dp
         }, 0, wrap, 1f)
         cards.bind(arrangement,block,group,fold)
-        fold.put(label(cards.title(block),20,ink,true).apply {
+        fold.put(label(cards.title(block),17,ink,true).financeFont(680).apply {
             maxWidth=(resources.configuration.screenWidthDp-168).coerceAtLeast(100).dp
             single()
         },wrap,left=4)
         val arrow = fold.put(icon(R.drawable.ic_down, muted, 20),20.dp,20.dp,left=4)
-        section.put(roundButton(R.drawable.ic_add, "Добавить категорию • ${kind.title}",
+        section.put(financeButton(R.drawable.ic_add, "Добавить категорию • ${kind.title}",
             { categoryEditor(kind) }), 40.dp, 40.dp)
         val grid=group.put(CategoryGrid(context,arrow,kind !in collapsed))
         fold.tap {
@@ -196,10 +231,10 @@ internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:F
                 val plan = report.plans[cat.id] ?: BigDecimal.ZERO
                 val planLabel = plan.takeIf { it.signum() > 0 }?.let { amountText(it) }
                 val color = when {
-                    value.signum() == 0 -> muted
-                    plan.signum() == 0 -> kind.color
-                    kind == Kind.EXPENSE -> if (value > plan) coral else green
-                    else -> if (value >= plan) green else blue
+                    privacy.hidden || value.signum() == 0 -> FinanceStyle.secondary
+                    plan.signum() == 0 -> if(kind==Kind.EXPENSE) FinanceStyle.peach else FinanceStyle.mint
+                    kind == Kind.EXPENSE -> if (value > plan) FinanceStyle.peach else FinanceStyle.mint
+                    else -> if (value >= plan) FinanceStyle.mint else FinanceStyle.accent
                 }
                 val cell = cells.put(column().apply {
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -209,16 +244,17 @@ internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:F
                     tap { entryEditor(cat) }
                 }, 0, wrap, 1f, align = Gravity.TOP)
                 order.bind(cell,cat.id) { categoryActions(cat,plan) }
-                cell.put(label(cat.name, 13, ink, true, Gravity.CENTER).single().apply {
+                cell.put(label(cat.name, 14, ink, false, Gravity.CENTER).financeFont(570).single().apply {
                     setLines(1)
                     minimumHeight = 20.dp
                 })
-                val diameter = if (resources.configuration.screenWidthDp >= 380) 60 else 54
-                cell.put(emoji(cat, diameter).apply {
-                    if (planLabel != null && !privacy.hidden) background = PlanRing(value, plan, color, kind == Kind.EXPENSE)
-                }, diameter.dp, diameter.dp, top = 6)
-                cell.put(figure(amountText(value), 13, color, Gravity.CENTER), top = 7)
-                if (hasPlans) cell.put(figure(planLabel.orEmpty(), 12, muted, Gravity.CENTER).apply {
+                val diameter = (resources.configuration.screenWidthDp * .132f).toInt().coerceIn(40,54)
+                val tone=planTint(kind,value,plan,privacy.hidden)
+                cell.put(FinanceGlass(context,cat.icon,tone).apply {
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, diameter.dp, diameter.dp, top = 8)
+                cell.put(figure(amountText(value), 13, color, Gravity.CENTER).financeFont(680), top = 7)
+                if (hasPlans) cell.put(figure(planLabel.orEmpty(), 12, FinanceStyle.secondary, Gravity.CENTER).financeFont(550).apply {
                     if (planLabel == null) visibility = View.INVISIBLE
                 }, top = 3)
             }

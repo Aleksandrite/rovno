@@ -12,26 +12,30 @@ private val fullDay = DateTimeFormatter.ofPattern("d MMMM", russian)
 internal fun LocalDate.paymentDate() =
     if(year == LocalDate.now().year) format(fullDay) else format(dateFormat)
 
+private val internetName=Regex("""(?<![а-яa-z0-9])(?:интернет|инет|wi[- ]?fi)(?![а-яa-z0-9])""")
+internal val Schedule.paymentArt get()=if(internetName.containsMatchIn(fullTitle.subKey())) "fin:web" else category.icon
+
 private fun MainActivity.paymentIcon(title:String, category:Category, size:Int):View {
     val key=title.subKey()
     val (res,color)=when {
-        "интернет" in key || "wi-fi" in key -> R.drawable.ic_wifi to blue
+        internetName.containsMatchIn(key) -> return FinanceGlass(this,"fin:web")
         "музык" in key || "spotify" in key -> R.drawable.ic_music to if(darkTheme) 0xffc7a6ff.toInt() else 0xff7143aa.toInt()
         category.isMobile() || "связь" in key || "телефон" in key || "мобильн" in key -> R.drawable.ic_mobile to green
         "аренд" in key || "квартир" in key -> R.drawable.ic_rent to if(darkTheme) 0xffc7a6ff.toInt() else 0xff7143aa.toInt()
         "фитнес" in key -> R.drawable.ic_goal to green
-        else -> return label(category.icon,size*2/3,ink,false,Gravity.CENTER)
+        else -> return FinanceGlass(this,category.icon)
     }
     return icon(res,color,size*3/5,size,tint(color,38))
 }
 
 private fun MainActivity.paymentTile(rule:Schedule) = column().apply {
-    background=shape(field,16)
+    background=shape(0x0dffffff,16)
     pad(11,11)
     minimumHeight=94.dp
     tap { scheduleEditor(rule) }
     val date=put(row())
-    date.put(paymentIcon(rule.fullTitle,rule.category,24),24.dp,24.dp)
+    val icon=rule.category.subIcon(rule.subcategory,preferences.storeIcons)
+    date.put(if(icon.letter!=null) subImage(icon) else FinanceGlass(context,rule.paymentArt),28.dp,28.dp)
     val late=rule.due<LocalDate.now()
     date.put(figure(rule.due.format(shortDay).trimEnd('.'),13,if(late) coral else muted).single(),0,wrap,1f,left=5)
     // Keep one continuous line while its viewport grows. Re-ellipsizing on
@@ -46,6 +50,7 @@ private fun MainActivity.paymentTile(rule:Schedule) = column().apply {
 }
 
 internal fun MainActivity.schedulePanel(rules:List<Schedule>) = panel().apply {
+    background=FinanceStyle.panel()
     val active=rules.filterNot { it.category.archived }
     val order=TileGroup(this@schedulePanel,TileSection.PAYMENTS,active.map { TileName(it.id,it.fullTitle) })
     val byId=active.associateBy { it.id }
@@ -69,8 +74,8 @@ internal fun MainActivity.schedulePanel(rules:List<Schedule>) = panel().apply {
     val title=header.put(row().apply {
         minimumHeight=42.dp
     },0,wrap,1f)
-    title.put(figure(FinanceCards(this@schedulePanel).title(FinanceCard.SCHEDULE),18).single(),0,wrap,1f)
-    if(active.size!=1) header.put(roundButton(R.drawable.ic_add,"Добавить регулярную операцию",
+    title.put(figure(FinanceCards(this@schedulePanel).title(FinanceCard.SCHEDULE),17).financeFont(680).single(),0,wrap,1f)
+    if(active.size!=1) header.put(financeButton(R.drawable.ic_add,"Добавить регулярную операцию",
         { addSchedule() }),40.dp,40.dp,left=8)
     when(active.size) {
         0 -> Unit
@@ -105,7 +110,8 @@ private fun MainActivity.sourceRow(entry:Entry, selected:Boolean, check:Boolean,
     if(selected) background=shape(tint(blue,30),16,tint(blue,175))
     val draft=entry.repeatDraft(LocalDate.now())
     val size=40.dp
-    put(paymentIcon(draft.fullTitle,entry.category,40),size,size)
+    val icon=entry.category.subIcon(entry.subcategory,preferences.storeIcons)
+    put(if(icon.letter!=null) subImage(icon) else paymentIcon(draft.fullTitle,entry.category,40),size,size)
     val text=put(column(),0,wrap,1f,left=10)
     text.put(label(draft.fullTitle,16,ink,true).single())
     text.put(label(entry.time.toLocalDate().paymentDate(),13,muted),top=3)
@@ -241,7 +247,7 @@ internal fun MainActivity.addSchedule() {
                 extras.put(label(title,14,muted,true),top=16)
                 for(rule in items) {
                     val card=extras.put(row().apply {
-                        background=shape(field,16)
+                        background=shape(0x0dffffff,16)
                         pad(12,12)
                         tap { sheet.close(); scheduleEditor(rule) }
                     },top=8)

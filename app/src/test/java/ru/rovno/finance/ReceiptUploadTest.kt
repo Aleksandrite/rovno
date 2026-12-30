@@ -15,6 +15,33 @@ import javax.net.ssl.HttpsURLConnection
 @Config(sdk = [32])
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class ReceiptUploadTest {
+    @Test fun restartReschedulesOnlyUnconfirmedPhotos() {
+        val context = RuntimeEnvironment.getApplication()
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        val samples = TrainingPhotos(context)
+        samples.allow()
+        val session = samples.token!!
+        val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            repeat(4) { samples.add(session, image) }
+            val (waiting, retry, sent, rejected) = samples.files()
+            assertTrue(samples.record(retry, session, Delivery.RETRY))
+            assertTrue(samples.record(sent, session, Delivery.SENT))
+            assertTrue(samples.record(rejected, session, Delivery.REJECTED))
+            // A build without a receiver finished the jobs without sending the files.
+            scheduler.cancelAll()
+            val reopened = TrainingPhotos(context)
+            reopened.resumeUploads()
+            reopened.resumeUploads()
+            assertEquals(2, scheduler.allPendingJobs.size)
+            assertEquals(setOf(waiting.name, retry.name),
+                scheduler.allPendingJobs.map { it.extras.getString("file") }.toSet())
+        } finally {
+            samples.revoke()
+            image.recycle()
+        }
+    }
+
     private class Sink(url: URL, val result: Int, val ack: String?) : HttpsURLConnection(url) {
         val data = ByteArrayOutputStream()
         override fun getOutputStream() = data

@@ -6,14 +6,16 @@ import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
 
-/** Observe the stream before the scroll view. Only take ownership on a downward pull. */
+/** Observe the stream before the scroll view. Take ownership only in the closing direction. */
 internal class SheetPull(
     private val panel:View,
     private val scroll:View,
     private val grab:()->Float,
     private val move:(Float)->Unit,
+    upward:Boolean=false,
     private val settle:(Boolean,Float)->Unit
 ) {
+    private val direction=if(upward) -1 else 1
     private val slop=ViewConfiguration.get(panel.context).scaledTouchSlop
     private val pos=IntArray(2)
     private var tracker:VelocityTracker?=null
@@ -54,13 +56,13 @@ internal class SheetPull(
             MotionEvent.ACTION_MOVE -> {
                 if(!dragging) {
                     val dx=abs(e.rawX-x)
-                    val dy=e.rawY-y
+                    val dy=(e.rawY-y)*direction
                     if((dx>slop && dx>abs(dy)) || dy < -slop) {
                         reset()
                         return child(e)
                     }
-                    if(!header && scroll.canScrollVertically(-1)) {
-                        // Hand off only the part of the gesture after the content reaches its top.
+                    if(!header && scroll.canScrollVertically(-direction)) {
+                        // Hand off only the part of the gesture after the content reaches the relevant edge.
                         x=e.rawX
                         y=e.rawY
                         velocity.clear()
@@ -74,18 +76,18 @@ internal class SheetPull(
                     cancel.recycle()
                     offset=grab()
                 }
-                distance=(e.rawY-y).coerceAtLeast(0f)
+                distance=((e.rawY-y)*direction).coerceAtLeast(0f)
                 move(offset+distance)
                 return true
             }
             MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_UP -> {
                 if(dragging) {
                     if(e.actionMasked==MotionEvent.ACTION_UP) {
-                        distance=(e.rawY-y).coerceAtLeast(0f)
+                        distance=((e.rawY-y)*direction).coerceAtLeast(0f)
                         move(offset+distance)
                     }
                     velocity.computeCurrentVelocity(1000)
-                    val speed=velocity.yVelocity
+                    val speed=velocity.yVelocity*direction
                     val threshold=minOf(panel.height*.28f,112.dp.toFloat())
                     val close=e.actionMasked==MotionEvent.ACTION_UP &&
                         (distance>=threshold || speed>800.dp) && speed > -800.dp

@@ -22,9 +22,23 @@ internal data class BudgetAnswer(
 internal fun BigDecimal.portion(percent:Int):BigDecimal =
     (max(BigDecimal.ZERO)*percent.toBigDecimal()).movePointLeft(2).setScale(2,RoundingMode.DOWN)
 
+internal val Forecast.reserveBudget get()=if(canShowGuide) available else BigDecimal.ZERO
+internal val Forecast.reserveRoom get()=(reserveBudget-savings-upcoming-cushion).max(BigDecimal.ZERO)
+
 // Persist the path, not rendered messages. The same answers can be redrawn safely
 // when privacy changes or the available funds change between sessions.
-internal class BudgetDialogue(private val live:Forecast) {
+internal class BudgetDialogue(live:Forecast) {
+    var quick=!live.historyReady
+        private set
+    val needsBalance get()=quick && live.limit==null && !live.hasCash && step==BudgetStep.LIMIT && review==null
+    fun updateBalance(data:Forecast) {
+        live=data
+        source=data
+        loans=data.borrowed.filterNot { it.closed }.groupDebts(monthly=true)
+        restart()
+    }
+    var live=live
+        private set
     var source=live
         private set
     var winner:SpendingMode?=null
@@ -45,6 +59,9 @@ internal class BudgetDialogue(private val live:Forecast) {
     var lastWarning:String?=null
     private var snapshot:JSONObject?=null
 
+    fun rememberQuickResult() {
+        snapshot=forecast().roundSnapshot()
+    }
     fun completeRound(mode:SpendingMode) {
         winner=mode
         pickedAt=System.currentTimeMillis()
@@ -52,7 +69,7 @@ internal class BudgetDialogue(private val live:Forecast) {
         snapshot=forecast().roundSnapshot()
     }
     fun resumeEditing() {
-        if(winner!=null) {
+        if(winner!=null || (quick && snapshot!=null)) {
             source=live
             loans=source.borrowed.filterNot { it.closed }.groupDebts(monthly=true)
             loanAnswers.keys.retainAll(loans.flatMap { it.ids }.toSet())
@@ -64,9 +81,11 @@ internal class BudgetDialogue(private val live:Forecast) {
         editingLimit=true
     }
 
-    fun startOver() {
-        previous.clear()
+    fun startOver(keepHistory:Boolean=false) {
+        changingCurrent=false
+        if(!keepHistory) previous.clear()
         restart()
+        quick=!live.historyReady && (keepHistory || !live.hasCash)
         welcome=false
         opened=true
         started=true
@@ -123,7 +142,14 @@ internal class BudgetDialogue(private val live:Forecast) {
     }
 
     val step get()=answers.lastOrNull()?.next ?: BudgetStep.LIMIT
-    val proposedLimit get()=source.spent+source.balance.max(BigDecimal.ZERO)
+    val proposedLimit:BigDecimal get() {
+        if(!source.hasCash) return BigDecimal.ZERO
+        val total=source.spent+source.balance
+        if(!quick) return total
+        val due=source.scheduled+source.debtReserve+source.unreservedDue
+        // Only the suggestion leaves a 5% buffer. Never deduct it again from a chosen amount.
+        return total-(source.balance-due).portion(5)
+    }
     val periodName=if(source.period.yearMode) "год" else "месяц"
     var opened=false
     var welcome=source.limit==null
@@ -131,6 +157,15 @@ internal class BudgetDialogue(private val live:Forecast) {
     var roles=false
     var hintInHistory=false
     var editingLimit=false
+    var extendedReply=false
+        private set
+    var changingCurrent=false
+        private set
+    // "existing" is the equivalent path saved by earlier versions.
+    val planningNext get()=when(answers.firstOrNull()?.choice) {
+        "nextPlan", "existing" -> true
+        else -> false
+    }
     var detailed=false
     var prompt=AmountPrompt.NONE
     var input=""
@@ -145,7 +180,7 @@ internal class BudgetDialogue(private val live:Forecast) {
         fun amount(step:BudgetStep)=answers.firstOrNull { it.step==step }?.amount
         val limit=amount(BudgetStep.LIMIT)
         val same=limit!=null && source.limit?.compareTo(limit)==0
-        return source.copy(limit=limit,planStart=source.planStart.takeIf { same },planRate=source.planRate.takeIf { same },
+        return source.copy(limit=limit,simpleBudget=quick && !planningNext,planStart=source.planStart.takeIf { same },planRate=source.planRate.takeIf { same },
             reservedDebtIds=loanAnswers.filterValues { it }.keys.toSet(),
             savings=amount(BudgetStep.SAVINGS) ?: BigDecimal.ZERO,
             upcoming=amount(BudgetStep.PURCHASE_AMOUNT) ?: BigDecimal.ZERO,
@@ -154,7 +189,7 @@ internal class BudgetDialogue(private val live:Forecast) {
 
     private fun resetQuestion() {
         review=null
-        if(winner!=null) resumeEditing()
+        if(winner!=null || (quick && snapshot!=null)) resumeEditing()
         detailed=false
         prompt=AmountPrompt.NONE
         input=""
@@ -170,7 +205,7 @@ internal class BudgetDialogue(private val live:Forecast) {
             BudgetStep.SAVINGS -> BudgetStep.PURCHASE
             BudgetStep.PURCHASE, BudgetStep.PURCHASE_AMOUNT -> when {
                 planPurchase -> BudgetStep.PURCHASE_AMOUNT
-                !source.enough && forecast().left>amount -> BudgetStep.CUSHION
+                !source.enough && forecast().reserveRoom>amount -> BudgetStep.CUSHION
                 else -> BudgetStep.OFFERS
             }
             BudgetStep.CUSHION -> BudgetStep.OFFERS
@@ -208,28 +243,67 @@ internal class BudgetDialogue(private val live:Forecast) {
     fun save(context:Context) {
         // A pending text watcher or animation from a dismissed sheet must not restore the chat.
         if(deleted) return
-        val json=record().put("previous",JSONArray(previous))
+        val json=conversation()
         context.forecastPrefs.edit().putString(key,json.toString()).apply()
     }
 
     // Keep a flat sequence of paths, never a copy of the displayed (possibly masked) text.
-    fun changeLimit() {
+    fun changeLimit(extended:Boolean=false) {
         val old=record().put("existing",live.limit?.exact())
             .put("snapshot",snapshot ?: live.roundSnapshot())
+        if(extended) old.put("extended",true)
         previous.add(old)
+        changingCurrent=true
         restart()
+        quick=!extended && !live.historyReady
         welcome=false
         started=true
         editingLimit=true
         greeter=SpendingMode.entries.random()
     }
 
+    // Keep the completed round, including the final exchange, separate from the
+    // next setup. Reopening before acknowledgement must not apply removal again.
+    data class Removal(val speaker:SpendingMode,val balance:BigDecimal,val acknowledgement:String?)
+    var removal:Removal?=null
+        private set
+    val needsAcknowledgement get()=previous.lastOrNull()?.let { it.has("removedBy") && !it.has("ack") }==true
+
+    fun removeLimit(context:Context,speaker:SpendingMode,next:Boolean) {
+        changeLimit()
+        previous.last().put("removedBy",speaker.name).put("cashAtRemoval",live.balance.exact())
+        val key=(if(next) live.period.after(1) else live.period).budgetKey
+        val prefs=context.forecastPrefs
+        val editor=prefs.edit().remove(key).remove("$key.low").remove("$key.start").remove("$key.rate").remove("$key.simple")
+        for(suffix in listOf("savings","upcoming","cushion","debts")) editor.remove("$key.$suffix")
+        editingLimit=!next
+        changingCurrent=false
+        live=if(next) live.copy(plannedNext=null) else live.copy(limit=null,lowConfirmed=null,simpleBudget=false,
+            savings=BigDecimal.ZERO,upcoming=BigDecimal.ZERO,cushion=BigDecimal.ZERO,
+            reservedDebtIds=emptySet(),planStart=null,planRate=null)
+        source=live
+        editor.putString(this.key,conversation().toString()).apply()
+    }
+
+    fun acknowledge(context:Context,text:String,discuss:Boolean) {
+        if(!needsAcknowledgement) return
+        previous.last().put("ack",text)
+        if(discuss) startOver(keepHistory=true)
+        save(context)
+    }
+
     fun replay(context:Context,record:JSONObject):BudgetDialogue {
         val past=BudgetDialogue(live)
-        past.source=live.copy(limit=record.getString("existing").toBigDecimal())
+        past.source=live.copy(limit=record.optString("existing").toBigDecimalOrNull())
         past.read(context,record,true)
+        SpendingMode.entries.find { it.name==record.optString("removedBy") }?.let {
+            past.removal=Removal(it,record.getString("cashAtRemoval").toBigDecimal(),
+                record.optString("ack").takeIf(String::isNotEmpty))
+        }
         return past
     }
+
+    private fun conversation()=record().put("previous",JSONArray(previous))
 
     private fun record():JSONObject {
         val turns=JSONArray()
@@ -238,6 +312,7 @@ internal class BudgetDialogue(private val live:Forecast) {
         val json=JSONObject().put("turns",turns).put("info",detailed).put("prompt",prompt.name).put("input",input)
         json.put("welcome",welcome).put("started",started).put("roles",roles)
             .put("hintInHistory",hintInHistory).put("editingLimit",editingLimit)
+            .put("changingCurrent",changingCurrent).put("quick",quick)
         val selected=JSONObject()
         loanAnswers.forEach { (id,yes) -> selected.put(id.toString(),yes) }
         json.put("planPages",planPages).put("previewPlan",previewPlan).put("nextAmount",nextAmount)
@@ -290,7 +365,8 @@ internal class BudgetDialogue(private val live:Forecast) {
             winner=SpendingMode.entries.find { it.name==json.optString("winner",context.forecastPrefs.getString("mode",null).orEmpty()) }
             reacted=json.optBoolean("reacted",false)
         }
-        if(archived || winner!=null) {
+        quick=json.optBoolean("quick",!live.historyReady && answers.size<=1 && !planningNext && !applied)
+        if(archived || winner!=null || (quick && applied)) {
             snapshot=json.optJSONObject("snapshot")
             snapshot?.let {
                 source=source.replaySnapshot(it)
@@ -310,35 +386,57 @@ internal class BudgetDialogue(private val live:Forecast) {
         roles=json.optBoolean("roles",false)
         hintInHistory=json.optBoolean("hintInHistory",false)
         editingLimit=json.optBoolean("editingLimit",false)
+        changingCurrent=json.optBoolean("changingCurrent",false)
+        extendedReply=json.optBoolean("extended",false)
         opened=true
     }
 
-    fun question(at:BudgetStep,detail:Boolean,hidden:Boolean):String {
+    fun question(at:BudgetStep,detail:Boolean,hidden:Boolean,data:Forecast=forecast()):String {
         fun money(value:BigDecimal)=if(hidden) HIDDEN_AMOUNT else value.chatRubles()
-        val data=forecast()
         val until=source.end.paymentDate()
         val endPeriod=if(source.period.yearMode) "года" else "месяца"
-        val available=data.available.max(BigDecimal.ZERO)
+        val available=data.reserveBudget.max(BigDecimal.ZERO)
         val forPurchase=available-data.savings
         val recommended=money(available.portion(20))
         val large=money(forPurchase.portion(20))
         val small=money(forPurchase.portion(10))
         return when(at) {
-            BudgetStep.LIMIT -> if(detail) {
-                if(!source.enough) Chat.fallback()
+            BudgetStep.LIMIT -> if(quick) {
+                val start=if(source.scheduled.signum()>0)
+                    "Трат пока мало, поэтому посчитаем просто: отложим на регулярные платежи, а остальное разделим по дням с небольшим запасом."
+                    else "Трат пока мало, поэтому посчитаем просто: разделим доступные деньги на оставшиеся дни и оставим небольшой запас."
+                val reserve=source.spent+source.balance-proposedLimit
+                val buffer=if(reserve.signum()>0 && !hidden) " В предложенной сумме оставили ${money(reserve)} в запасе." else ""
+                val warning=source.paymentWarning?.takeIf { it.byBalance }?.let {
+                    if(hidden) " Проверьте обязательные платежи." else " "+it.details()
+                }.orEmpty()
+                "$start$buffer$warning Какой лимит поставить на $periodName?"
+            } else if(detail) {
+                if(!source.balanceKnown) "Пока доход не записан, делим лимит на число дней в периоде. После записи поступления учтём баланс."
+                else if(!source.hasCash) "Лимит можно задать заранее. Когда появятся свободные деньги, пересчитаем ориентир по балансу."
+                else if(!source.enough) Chat.fallback()
                 else Chat.limitInfo(periodName,until).lines().filterNot { hidden && it.contains("₽") }.joinToString("\n")
             } else {
-                val intro=if(source.enough) {
+                val intro=if(!source.hasCash || source.paymentWarning?.byBalance==true) {
+                    listOfNotNull(Chat.little().takeUnless { source.enough },source.cashMessage(at.speaker,hidden)).joinToString("\n")
+                } else if(source.enough) {
                     val average=source.history.sumOf { it }.divide(source.history.size.toBigDecimal(),2,RoundingMode.HALF_UP)
                     Chat.average(money(average))
                 } else Chat.little()
-                val bills=if(source.scheduled.signum()>0)
+                val bills=if(source.hasCash && source.paymentWarning?.byBalance!=true && source.scheduled.signum()>0)
                     Chat.bills(until,money(source.scheduled)) else ""
                 val question=if(proposedLimit.signum()==0) Chat.askLimit(periodName)
                     else Chat.proposeLimit(money(proposedLimit),periodName)
                 listOf(intro,bills,question).filter { it.isNotBlank() }.joinToString("\n")
             }
             BudgetStep.SAVINGS -> when {
+                data.paymentWarning!=null -> data.cashMessage(at.speaker,hidden)
+                data.planOnly && available.signum()>0 -> if(detail)
+                    "Сумма ${recommended} составляет 20% планового бюджета. Она будет учтена после поступления средств."
+                    else data.cashMessage(at.speaker,hidden)+"\nМожно заранее указать, какую часть будущего дохода направить на накопления."
+                !data.hasCash -> data.cashMessage(at.speaker,hidden)
+                data.limit!=null && data.actual>data.limit && changingCurrent && !planningNext -> if(hidden) Chat.hiddenLimit()
+                    else Chat.exceeded(money(data.limit),money(data.actual-data.limit))+" Сохранить эту сумму на текущий $periodName?"
                 data.limit!=null && data.committed>=data.limit -> data.limitFeedback(hidden)
                 available.signum()==0 && data.debtReserve.signum()>0 -> Chat.debtEmpty()
                 available.signum()==0 && data.scheduled.signum()>0 -> Chat.billEmpty(until,money(data.scheduled))
@@ -353,6 +451,7 @@ internal class BudgetDialogue(private val live:Forecast) {
                     if(Chat.no().isBlank()) "" else Chat.buyNoInfo(Chat.no())).joinToString("\n")
             } else {
                 val intro=when {
+                    !data.hasCash -> data.cashMessage(at.speaker,hidden)
                     !source.enough -> Chat.early()
                     hidden -> Chat.hidden()
                     weekDelta.signum()<0 -> Chat.less(money(-weekDelta))
@@ -362,6 +461,10 @@ internal class BudgetDialogue(private val live:Forecast) {
                 "$intro\n${Chat.purchase()}"
             }
             BudgetStep.PURCHASE_AMOUNT -> when {
+                data.planOnly && forPurchase.signum()>0 -> if(detail)
+                    "Можно заложить $large или $small. Это 20% или 10% оставшегося бюджета."
+                    else "Пока просто запланируем покупку. Сколько оставить на неё из будущих поступлений?"
+                !source.hasCash -> "Когда деньги появятся, вернёмся к покупке. Пока продолжим без резерва."
                 forPurchase.signum()<=0 -> Chat.buyEmpty()
                 detail -> Chat.buyInfo(large,small)
                 else -> Chat.buy(large,money(forPurchase))
@@ -373,3 +476,18 @@ internal class BudgetDialogue(private val live:Forecast) {
 }
 
 internal fun BigDecimal.chatRubles()=rubles().replace(' ','\u00a0')
+
+internal fun Forecast.quickResult(hidden:Boolean):String {
+    if(hidden) return "Дневная сумма рассчитана. Покажите суммы, чтобы проверить расчёт."
+    if(!canShowGuide) return cashMessage(SpendingMode.SAVE,false)
+    if(veryLow) return Chat.lowSaved(if(period.yearMode) "год" else "месяц",requireNotNull(limit).chatRubles())
+    val target=requireNotNull(limit)
+    if(exhausted) return if(actual>target) Chat.exceeded(target.chatRubles(),(actual-target).chatRubles())
+        else Chat.spent(target.chatRubles())
+    val bills=scheduled+debtReserve
+    val note=if(bills.signum()>0) "На платежи и долги отложено ${bills.chatRubles()}. " else ""
+    val cash=if(balance<target-spent) "Расчёт ограничен балансом. " else ""
+    val result=if(dailyGuide.signum()==0) "Свободных денег почти нет." else
+        "${left.chatRubles()} на ${days.daysText()} — это ${dailyGuide.chatRubles()} в день."
+    return "$cash$note$result Когда накопится история трат, помогу отложить запас и подобрать норму точнее."
+}

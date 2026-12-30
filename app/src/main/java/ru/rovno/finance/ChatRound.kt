@@ -14,12 +14,13 @@ internal fun Forecast.roundSnapshot():JSONObject {
             .put("due",debt.due?.toString()).put("amount",debt.remaining.exact()))
     }
     return JSONObject().put("today",today.toString()).put("spent",spent.exact())
-        .put("balance",balance.exact()).put("scheduled",scheduled.exact()).put("ahead",bookedAhead.exact())
+        .put("historyReady",historyReady).put("simpleBudget",simpleBudget)
+        .put("balanceKnown",balanceKnown).put("balance",balance.exact()).put("scheduled",scheduled.exact()).put("ahead",bookedAhead.exact())
         .put("history",JSONArray(history.map { it.exact() })).put("week",JSONArray(week.map { it.exact() }))
         .put("previous",previousWeek.exact()).put("debts",pending)
         .put("start",planStart?.toString()).put("rate",planRate?.exact())
         .put("daily",JSONObject().also { obj ->
-            if(planStart!=null) expensesByDay.filterKeys { it>=planStart }.forEach { (day,sum) ->
+            expensesByDay.filterKeys { it>=(planStart ?: today) }.forEach { (day,sum) ->
                 obj.put(day.toString(),sum.exact())
             }
         })
@@ -32,7 +33,7 @@ internal fun Forecast.replaySnapshot(json:JSONObject):Forecast {
         return List(array.length()) { array.getString(it).toBigDecimal() }
     }
     val pending=json.getJSONArray("debts")
-    val category=Category(0,Kind.INCOME,"Долг","🤝",debt=true)
+    val category=Category(0,Kind.INCOME,"Долг","fin:debt",debt=true)
     val loans=List(pending.length()) {
         val row=pending.getJSONObject(it)
         val entry=Entry(row.getLong("id"),category,row.getString("amount").toBigDecimal(),day.atStartOfDay())
@@ -40,6 +41,8 @@ internal fun Forecast.replaySnapshot(json:JSONObject):Forecast {
     }
     val daily=json.getJSONObject("daily")
     return copy(today=day,spent=json.getString("spent").toBigDecimal(),balance=json.getString("balance").toBigDecimal(),
+        balanceKnown=json.optBoolean("balanceKnown",true),
+        historyReady=json.optBoolean("historyReady",historyReady),simpleBudget=json.optBoolean("simpleBudget",false),
         scheduled=json.getString("scheduled").toBigDecimal(),bookedAhead=json.getString("ahead").toBigDecimal(),
         history=list("history"),week=list("week"),previousWeek=json.getString("previous").toBigDecimal(),
         planStart=json.optString("start").takeIf(String::isNotEmpty)?.let(LocalDate::parse),
@@ -57,6 +60,11 @@ internal data class LowReview(val amount:BigDecimal,val mode:SpendingMode,val ne
         val comparison=if(source.enough && rate*source.history.size.toBigDecimal()<source.history.sumOf { it })
             ", что ниже ваших обычных расходов" else ""
         val value=if(hidden) HIDDEN_AMOUNT else amount.chatRubles()
+        if(!next && !source.hasCash) return when(mode) {
+            SpendingMode.SAVE -> "Лимит на $period — $value. Сумма очень низкая. Подтвердите её перед сохранением."
+            SpendingMode.BALANCED -> "$value на $period — очень низкий лимит. Оставим его или изменим сумму?"
+            SpendingMode.FREE -> "$value на $period? Жёстко! Так и задумано? 😅"
+        }
         val daily=if(hidden) HIDDEN_AMOUNT else rate.chatRubles()
         val note=if(source.enough) "" else when(mode) {
             SpendingMode.SAVE -> Chat.lowNoDataSave()
@@ -70,4 +78,36 @@ internal data class LowReview(val amount:BigDecimal,val mode:SpendingMode,val ne
         }
         return listOf(note,text).filter { it.isNotBlank() }.joinToString("\n")
     }
+}
+
+internal fun Forecast.cashMessage(mode:SpendingMode,hidden:Boolean):String {
+    paymentWarning?.let { return if(hidden) "Проверьте обязательные платежи." else it.title+". "+it.details() }
+    if(!balanceKnown) return when(mode) {
+        SpendingMode.SAVE -> "Поступления пока не учтены. Расчёт будет плановым."
+        SpendingMode.BALANCED -> "Доход пока не записан. Пока рассчитаем сумму по лимиту."
+        SpendingMode.FREE -> "Пока прикинем по плану 😉 Когда запишете доход, я пересчитаю."
+    }
+    if(almostNoCash) return "Свободных денег почти нет. Проверьте, все ли доходы записаны."
+    if(hidden) return "Свободных денег нет. Проверьте, все ли доходы учтены."
+    if(balance.signum()==0) return when(mode) {
+        SpendingMode.SAVE -> "Свободных средств нет. Рекомендую проверить, все ли поступления учтены."
+        SpendingMode.BALANCED -> "Баланс сейчас нулевой. Давайте проверим, все ли доходы записаны."
+        SpendingMode.FREE -> "Пока только самое нужное 🙈\nЕсли деньги уже пришли, запишите доход, и я пересчитаю."
+    }
+    val deficit=balance.abs().chatRubles()
+    return when(mode) {
+        SpendingMode.SAVE -> "На текущую дату баланс отрицательный: −$deficit. Рекомендую ограничиться необходимыми расходами и проверить, все ли поступления учтены."
+        SpendingMode.BALANCED -> "Сейчас расходы превышают доступные деньги на $deficit. Давайте проверим доходы и решим, какие траты можно перенести, а какие обязательны."
+        SpendingMode.FREE -> "Упс, ушли в минус на $deficit 🙈\nПока только самое нужное\nА если деньги уже пришли, запишите доход, и я пересчитаю."
+    }
+}
+
+internal fun SpendingMode.limitRemoved(period:String,hasCash:Boolean):String = when(this) {
+    SpendingMode.SAVE -> "Принято. Лимит на $period снят. "+if(hasCash)
+        "Дневной ориентир будет рассчитываться по доступному балансу." else "Свободных средств пока нет. Рекомендую проверить поступления."
+    SpendingMode.BALANCED -> "Хорошо, лимит на $period убрал. "+if(hasCash)
+        "Буду считать по балансу, а если захотите вернуть, подберём сумму вместе." else "Свободных денег пока нет. Давайте проверим доходы."
+    SpendingMode.FREE -> if(hasCash)
+        "Хорошо, лимит на $period убрал 👌🏻\nБуду считать по балансу, а если захотите вернуть, подберём сумму вместе"
+        else "Окей, убрал. Но свободных денег пока нет, так что берём только нужное 🙈"
 }

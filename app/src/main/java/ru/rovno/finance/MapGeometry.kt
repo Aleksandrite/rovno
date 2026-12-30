@@ -46,14 +46,35 @@ internal data class Shop(val name: String, val position: MapPoint, val kind: Str
 
 private fun String.compact() = subKey().filter(Char::isLetterOrDigit)
 private val brands = buildMap {
-    for (store in stores + marketplaces + restaurants) {
-        val name = store.title.compact()
-        put(name, name)
-        for (alias in store.aliases) put(alias.compact(), name)
+    // Search aliases only. They are never offered as subcategories.
+    fun aliases(title:String,vararg alternatives:String) {
+        val name=title.compact()
+        put(name,name)
+        for(alias in alternatives) put(alias.compact(),name)
     }
+    aliases("Красное & Белое", "красноеибелое", "кб", "киб", "краснобелое")
+    aliases("Пятёрочка", "5ка", "пятерка", "пятерочка", "5", "5очка")
+    aliases("Магнит", "магниткосметик", "магниту дома", "магнитэкстра")
+    aliases("Перекрёсток")
+    aliases("Лента", "гиперлента", "суперлента", "минилента")
+    aliases("ВкусВилл", "vkusvill")
+    aliases("Ашан", "auchan")
+    aliases("Дикси", "dixy")
+    aliases("Чижик")
+    aliases("Бристоль", "bristol")
+    aliases("Самокат")
+    aliases("Яндекс Лавка", "лавка", "яндекславка")
+    aliases("METRO", "метро", "метрокэсэндкерри")
+    aliases("Ozon", "озон", "ozonru", "озонру")
+    aliases("Rostic’s", "ростикс", "кфс", "kfc", "ростикc", "rostic")
+    aliases("Burger King", "бк", "bk", "бургеркинг")
+    aliases("Вкусно — и точка", "вкусочка", "вкусноточка", "вкусноиточка")
+    aliases("Яблонька", "яблонка", "yablonka")
+    aliases("Додо Пицца", "додо", "dodopizza", "dodo")
+    aliases("Яндекс Еда", "яндекседа", "yandexeda", "yandexfood", "yandexeats", "яеда")
     for (alias in listOf("магнитсемейный", "магнитплюс", "магниту дома", "magnit"))
         put(alias.compact(), "магнит")
-    // These are distinct shops even if the UI uses the same logo.
+    // Distinguish a cosmetics shop from a supermarket at the same address.
     for (alias in listOf("магниткосметик", "магниткосметикс", "magnitcosmetic", "магниткосметика"))
         put(alias, "магниткосметик")
 }

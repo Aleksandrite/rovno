@@ -12,7 +12,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.*
 
-class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false, private val slideMs:Long=310L) {
+class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false, private val slideMs:Long=310L,
+            private val groupPanel:Boolean=false) {
     private var closing=false
     internal var onClosing:(()->Unit)?=null
     internal var dismissAction:(()->Unit)?=null
@@ -39,11 +40,18 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     val subtitleView=subtitle?.let { host.label(it,14,muted,false,Gravity.CENTER) }
     val heading = host.label(title, 21, ink, true)
     val body = host.column().apply {
-        setPadding(20.dp, 10.dp, 20.dp, 24.dp)
+        when {
+            fullPage -> setPadding(15.dp,12.dp,15.dp,16.dp)
+            groupPanel -> setPadding(14.dp,0,14.dp,24.dp)
+            else -> setPadding(20.dp,10.dp,20.dp,24.dp)
+        }
         isFocusableInTouchMode = true
     }
     internal var onHistoryScroll:(()->Unit)?=null
     internal var privacyChanged:(()->Unit)?=null
+    // A full-screen chat already owns the entire viewport. Dim it locally
+    // instead of asking the window manager to relayout on every slide frame.
+    private val chatShade=if(fullPage) ColorDrawable(Color.BLACK).apply { alpha=0 } else null
     private val chrome=host.column()
     private var followBottom=false
     private var smoothFollow=false
@@ -60,23 +68,44 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     private var dismissed: (() -> Unit)? = null
     private var hidden = false
     init {
-        if(fullPage) chrome.setBackgroundColor(surface) else chrome.apply {
-            background = shape(surface, 24).apply {
-                cornerRadii = floatArrayOf(24.dp.toFloat(),24.dp.toFloat(),24.dp.toFloat(),24.dp.toFloat(),0f,0f,0f,0f)
+        val chat=fullPage || groupPanel
+        if(chat) {
+            heading.setTextColor(ChatStyle.text)
+            heading.textSize=if(fullPage) 19f else 18f
+            heading.financeFont(710).chatSymbols(title)
+            subtitleView?.apply {
+                textSize=13f
+                setTextColor(ChatStyle.secondary)
+                financeFont(550)
             }
         }
-        chrome.put(View(host).apply { background = shape(0x557c8baa, 4) },
-            38.dp, 4.dp, top = 10, align = Gravity.CENTER_HORIZONTAL)
-        val head = chrome.put(host.row().apply { pad(18, 8) })
+        if(fullPage) chrome.setBackgroundColor(ChatStyle.header) else {
+            val r=(if(groupPanel) 29 else 24).dp.toFloat()
+            val panel=if(groupPanel) ChatStyle.panel(0xff262933.toInt(),0xff171920.toInt(),29,0x1affffff)
+                else shape(surface,24)
+            panel.cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)
+            chrome.background=panel
+        }
+        chrome.put(View(host).apply { background=shape(if(chat) 0xff585b68.toInt() else 0x557c8baa,4) },
+            (if(chat) 39 else 38).dp,4.dp,top=10,align=Gravity.CENTER_HORIZONTAL)
+        val head=chrome.put(host.row().apply {
+            when {
+                fullPage -> setPadding(15.dp,8.dp,15.dp,14.dp)
+                groupPanel -> setPadding(21.dp,4.dp,16.dp,0)
+                else -> pad(18,8)
+            }
+        })
         if(subtitle==null) head.put(heading, 0, wrap, 1f)
         else {
             if(fullPage) head.put(leading,40.dp,40.dp) else head.put(host.icon(R.drawable.ic_forecast_chat,blue,23,40,tint(blue,30)),40.dp,40.dp)
             val titles=head.put(host.column(),0,wrap,1f,left=8)
             heading.gravity=Gravity.CENTER
             titles.put(heading)
-            titles.put(requireNotNull(subtitleView),top=3)
+            titles.put(requireNotNull(subtitleView),top=if(fullPage) 2 else 3)
         }
-        head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { dismissDown() }, muted), 40.dp, 40.dp, left = 8)
+        head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { dismissDown() }, if(chat) ChatStyle.control else muted).apply {
+            if(chat) background=ChatStyle.lens()
+        },40.dp,40.dp,left=8)
         if(fullPage) chrome.divider()
         val scroll=object:ScrollView(host) {
             override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
@@ -93,13 +122,14 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             addView(body, fill, wrap)
         }
         if(fullPage) {
-            val stack=FrameLayout(host)
+            val stack=FrameLayout(host).apply { background=ChatWallpaper() }
             chrome.put(stack,fill,0,1f)
             stack.addView(scroll,fill,fill)
             val down=host.roundButton(R.drawable.ic_down,"К последнему сообщению",{
                 readingHistory=false
                 scrollToLatest(smooth=true)
-            },ink,field).apply {
+            },ChatStyle.control).apply {
+                background=ChatStyle.send()
                 elevation=5.dp.toFloat()
                 alpha=0f
                 visibility=View.GONE
@@ -143,12 +173,17 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
             setWindowAnimations(0)
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.60f)
+            if(chatShade!=null) {
+                clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                content.background=chatShade
+            } else {
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.60f)
+            }
             if(fullPage) {
                 addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                statusBarColor=surface
-                navigationBarColor=surface
+                statusBarColor=ChatStyle.header
+                navigationBarColor=ChatStyle.canvas
                 themeBars()
                 if(android.os.Build.VERSION.SDK_INT>=30) {
                     setDecorFitsSystemWindows(false)
@@ -167,7 +202,10 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         }
     }
 
+    // Android uses the top dimming window. Never clear the shade of a sheet underneath.
+    private var nested=false
     fun show() {
+        nested=!fullPage && host.access.sheets.lastOrNull { it.showing }?.fullPage==false
         host.access.sheets.add(this)
         hidden = host.access.blocking
         if (!hidden) reveal()
@@ -184,7 +222,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         hidden = false
         if (host.access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if(!dialog.isShowing && android.animation.ValueAnimator.areAnimatorsEnabled() && slideMs>0) {
-            dialog.window!!.setDimAmount(0f)
+            if(chatShade==null && !nested) dialog.window!!.setDimAmount(0f)
             chrome.addOnLayoutChangeListener(object:View.OnLayoutChangeListener {
                 override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int) {
                     if(v.height==0) return
@@ -210,7 +248,8 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     private fun place(y:Float) {
         val height=chrome.height.coerceAtLeast(1).toFloat()
         chrome.translationY=y.coerceIn(0f,height)
-        dialog.window!!.setDimAmount(.60f*(1f-chrome.translationY/height))
+        val dim=.60f*(1f-chrome.translationY/height)
+        if(chatShade!=null) chatShade.alpha=(255*dim).toInt() else if(!nested) dialog.window!!.setDimAmount(dim)
     }
 
     private fun animateTo(target:Float,speed:Float=0f) {
@@ -247,6 +286,8 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         if(busy || closing) return
         if(fullPage) dismissDown() else dispose()
     }
+
+    internal fun closeAnimated() = dismissDown()
 
     private fun dismissDown(speed:Float=0f) {
         if(busy || closing) return

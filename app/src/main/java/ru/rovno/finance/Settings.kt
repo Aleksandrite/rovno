@@ -60,12 +60,12 @@ fun MainActivity.settings(): View = header().apply {
     })
     appearance.put(label("Украшения на карточке баланса меняются вместе с суммой. Когда суммы скрыты, украшения тоже скрыты.",14,muted),top=3)
     appearance.divider(14)
-    appearance.put(toggle("Значки магазинов", preferences.storeIcons).apply {
+    appearance.put(toggle("Буквы подкатегорий", preferences.storeIcons).apply {
         setOnCheckedChangeListener { _, checked ->
             changeStoreIcons(checked)
         }
     })
-    appearance.put(label("Показывать логотипы магазинов, маркетплейсов и ресторанов при выборе подкатегории.", 14, muted), top = 3)
+    appearance.put(label("Показывать первую букву подкатегории на значках магазинов, маркетплейсов и кафе.", 14, muted), top = 3)
 
     if (this@settings.styledEmoji("🛍️",29f,true) is android.text.Spanned) {
         appearance.divider(14)
@@ -106,10 +106,10 @@ fun MainActivity.settings(): View = header().apply {
     top.put(roundButton(R.drawable.ic_add, "Добавить карту", { cardEditor() }), 40.dp, 40.dp)
     cards.put(label("Карта по умолчанию", 14, muted), top = 14)
     val current = preferences.defaultCard
-    cards.put(picker(current?.label ?: "Без карты", bankIcon(current?.bank.orEmpty()), 28) {
+    cards.put(picker(current?.label ?: "Без карты", bankIcon(), 28) {
         val options = listOf("Без карты") + preferences.cards.map { it.label } + "Добавить карту"
         choose("Карта по умолчанию", options, preferences.cards.indexOf(current) + 1,
-            leading = { preferences.cards.getOrNull(it - 1)?.let { card -> bankIcon(card.bank) } }) { index ->
+            leading = { preferences.cards.getOrNull(it - 1)?.let { bankIcon() } }) { index ->
             if (index == options.lastIndex) cardEditor(default = true)
             else {
                 val id = preferences.cards.getOrNull(index - 1)?.id ?: 0L
@@ -123,7 +123,7 @@ fun MainActivity.settings(): View = header().apply {
     } else for (card in preferences.cards) {
         cards.divider(14)
         val item = cards.put(row().apply { tap { cardEditor(card) } }, top = 12)
-        item.put(bankIcon(card.bank, 38, card == current), 38.dp, 38.dp)
+        item.put(bankIcon(38, card == current), 38.dp, 38.dp)
         item.put(label(card.label, 16, ink, true), 0, wrap, 1f, left = 12)
         item.put(icon(R.drawable.ic_edit, muted, 20, 40, description = "Изменить карту"), 40.dp, 40.dp)
     }

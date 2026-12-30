@@ -70,11 +70,10 @@ class ReceiptTest {
 
     @Test fun marketplaceAliasesAndIcons() {
         val m = Category(18, Kind.EXPENSE, "Маркетплейсы", "📦")
-        assertEquals(listOf("Ozon","Wildberries"), m.subOptions(""))
-        assertEquals(R.drawable.store_ozon, m.storeLogo("Озон", true))
-        for (alias in listOf("Вайлдбериз","Вайлдберриз","Wildberries","WB","ВБ"))
-            assertEquals(R.drawable.store_wb, m.storeLogo(alias, true))
-        assertNull(m.storeLogo("Озон", false))
-        assertEquals(R.drawable.store_bristol, m.copy(name="Магазины").storeLogo("Бристоль", true))
+        assertTrue(m.subOptions("").isEmpty())
+        assertEquals(R.drawable.az_en_15_o,m.initial("Ozon",true))
+        assertEquals(R.drawable.az_16_o,m.initial("Озон",true))
+        assertEquals(R.drawable.az_en_23_w,m.initial("WB",true))
+        assertNull(m.initial("Озон",false))
     }
 }

@@ -130,6 +130,7 @@ internal fun MainActivity.debtDetails(debt: Debt) {
     val today = LocalDate.now()
     sheet.text(if (debt.closed) "Долг погашен" else debt.direction)
     sheet.body.put(figure(debt.remaining.rubles(),30,if (debt.borrowed) coral else green),top=6)
+    if(debt.overpaid.signum()>0) sheet.body.put(figure("Сверх долга · ${debt.overpaid.rubles()}",16),top=6)
     if (!debt.closed) {
         sheet.body.put(label(debt.whenDue(today),15,if (debt.overdue(today)) coral else blue,true),top=9)
         sheet.action(debt.repayTitle) {
@@ -184,6 +185,22 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
     sheet.caption("Сумма, ₽")
     val amount = moneyInput(body, "Сумма", initial?.exact().orEmpty(), size = 23).amount.apply {
         setSelectAllOnFocus(true)
+    }
+    if(repayment) {
+        val loan=requireNotNull(debt)
+        val dueBefore=loan.first.amount-loan.paid+(original?.amount ?: java.math.BigDecimal.ZERO)
+        val hint=body.put(figure("",14,muted),top=6)
+        fun updateExcess() {
+            val excess=parseAmount(amount.value)?.minus(dueBefore)
+            hint.visibility=if(excess!=null && excess.signum()>0) View.VISIBLE else View.GONE
+            hint.text=if(excess==null) "" else "Сверх долга · ${amountText(excess)}"
+        }
+        amount.addTextChangedListener(object:android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
+            override fun afterTextChanged(s:android.text.Editable?)=updateExcess()
+        })
+        updateExcess()
     }
     var card = original?.card ?: preferences.defaultCard?.label.orEmpty()
     var at = original?.time ?: LocalDateTime.now().withNano(0)
@@ -250,11 +267,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
         val name = person?.value ?: debt!!.person
         if (name.isBlank()) { person?.invalid("Укажите имя"); return@action }
         if (value==null) { amount.invalid("Введите сумму больше нуля"); return@action }
-        if (repayment && value>debt!!.remaining+(original?.amount ?: java.math.BigDecimal.ZERO)) {
-            amount.invalid("Сумма превышает остаток долга")
-            return@action
-        }
-        val category = original?.category ?: source ?: Category(0,kind,"Долг","🤝",debt=true)
+        val category = original?.category ?: source ?: Category(0,kind,"Долг","fin:debt",debt=true)
         val row = Entry(original?.id ?: 0,category,value,at,comment=comment.value,card=card)
         sheet.commit({ saveDebtMovement(row,name,due,if (repayment) debt!!.first.id else null) }) {
             if(!repayment && kind==Kind.INCOME && due?.isAfter(LocalDate.now())==true) allowDebtAlerts()

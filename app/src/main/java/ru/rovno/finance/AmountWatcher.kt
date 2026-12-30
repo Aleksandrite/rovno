@@ -34,7 +34,7 @@ internal class AmountWatcher(private val input: EditText) : TextWatcher {
         fun caret(old: Int): Int {
             if (old < 0) return grouped.length
             var left = 0
-            for (i in 0 until old) if (i != skip && text[i] != ' ') left++
+            for (i in 0 until old.coerceAtMost(text.length)) if (i != skip && text[i] != ' ') left++
             var pos = 0
             while (left > 0 && pos < grouped.length) if (grouped[pos++] != ' ') left--
             if (text.getOrNull(old - 1) == ' ' && grouped.getOrNull(pos) == ' ') pos++
@@ -45,7 +45,8 @@ internal class AmountWatcher(private val input: EditText) : TextWatcher {
         formatting = true
         try {
             s.replace(0, s.length, grouped)
-            input.setSelection(start, end)
+            // Editable filters may shorten a replacement. Only the resulting text has valid offsets.
+            input.setSelection(start.coerceAtMost(s.length), end.coerceAtMost(s.length))
         } finally {
             formatting = false
         }

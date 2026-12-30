@@ -5,8 +5,9 @@ import android.view.View
 import android.widget.LinearLayout
 
 internal enum class FinanceCard(val id:Long,val title:String,val kind:Kind?=null) {
-    GUIDE(1,"Ориентир на сегодня"), SCHEDULE(2,"Регулярные операции"),
-    EXPENSE(3,"Расходы",Kind.EXPENSE), INCOME(4,"Доходы",Kind.INCOME)
+    GUIDE(1,"Ориентир на сегодня"),
+    EXPENSE(3,"Расходы",Kind.EXPENSE), INCOME(4,"Доходы",Kind.INCOME),
+    SCHEDULE(2,"Регулярные операции")
 }
 
 internal class FinanceCards(private val host:MainActivity) {

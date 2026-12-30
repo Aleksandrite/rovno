@@ -183,14 +183,10 @@ val palette = intArrayOf(0xff51c5dd.toInt(), 0xffff9879.toInt(), 0xff67d497.toIn
     0xffffb41f.toInt(), 0xffff902c.toInt(), 0xffb6cfdc.toInt(), 0xff9591ec.toInt(), 0xff60daca.toInt())
 val Category.hue get() = palette[((id - 1).coerceAtLeast(0) % palette.size).toInt()]
 
-fun Context.emoji(category: Category, diameter: Int = 50) =
-    label(category.icon, diameter / 2, ink, false, Gravity.CENTER).apply {
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
 enum class BalanceStyle { BLACK, SILVER, GRAPHITE }
-class BalancePanel @JvmOverloads constructor(context: Context, val style: BalanceStyle = BalanceStyle.GRAPHITE) : LinearLayout(context) {
+class BalancePanel @JvmOverloads constructor(context: Context, val style: BalanceStyle = BalanceStyle.GRAPHITE, private val finance:Boolean=false) : LinearLayout(context) {
     private val lines = Path()
+    private val edgeClip = Path()
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeWidth=1.dp.toFloat(); color=if(darkTheme) 0x22ffffff else stroke }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     init {
@@ -204,6 +200,11 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
             cornerRadius = 24.dp.toFloat()
             if (this@BalancePanel.style == BalanceStyle.BLACK || this@BalancePanel.style == BalanceStyle.SILVER) setStroke(1.dp, 0x28ffffff)
         }
+        if(finance) background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xff2b2d38.toInt(),0xff1d1e26.toInt(),0xff242530.toInt())).apply {
+            cornerRadius=25.dp.toFloat()
+            setStroke(1.dp,0x24ffffff)
+        }
         clipToOutline = true
         setWillNotDraw(false)
     }
@@ -212,6 +213,20 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
         super.onSizeChanged(w, h, oldw, oldh)
         lines.reset()
         if (style == BalanceStyle.SILVER || w==0 || h==0) return
+        if(finance) {
+            paint.style=Paint.Style.STROKE
+            edgeClip.reset()
+            edgeClip.addRoundRect(0f,0f,w.toFloat(),h.toFloat(),25.dp.toFloat(),25.dp.toFloat(),Path.Direction.CW)
+            paint.color=0x1bcdadff
+            paint.strokeWidth=w*.58f/210f*.75f
+            fun x(v:Int) = w*(.42f+.58f*v/210f)
+            fun y(v:Int) = h*v/190f
+            repeat(27) { i ->
+                lines.moveTo(x(6+i*3),y(208))
+                lines.cubicTo(x(210-i*2),y(104),x(22+i*6),y(60),x(153+i*4),y(-10))
+            }
+            return
+        }
         if (style == BalanceStyle.GRAPHITE) {
             paint.style = Paint.Style.FILL
             // The diagonal meets the top at 71.5% and the bottom at 33% of the width.
@@ -242,7 +257,12 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if(style==BalanceStyle.GRAPHITE) {
+        if(finance) {
+            val save=canvas.save()
+            canvas.clipPath(edgeClip)
+            canvas.drawPath(lines,paint)
+            canvas.restoreToCount(save)
+        } else if(style==BalanceStyle.GRAPHITE) {
             canvas.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),24.dp.toFloat(),24.dp.toFloat(),paint)
             val edge=1.dp/2f
             canvas.drawRoundRect(edge,edge,width-edge,height-edge,24.dp.toFloat(),24.dp.toFloat(),outlinePaint)

@@ -65,11 +65,20 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
     if (category != null || sub != null) {
         val scope = if (sub != null) listOfNotNull(sub.ifBlank { "Без подкатегории" },
             category?.name ?: historyFilter.kind?.title, historyFilter.period?.title).joinToString(" · ")
-            else "${category!!.icon}  ${category.name}"
+            else category!!.name
         top.put(button("$scope   ×") {
             hideKeyboard()
             openHistory(HistoryFilter(query = search.text.toString()))
-        }.apply { textSize = 14f; contentDescription = "Снять фильтр" }, top = 10)
+        }.apply {
+            textSize=14f
+            contentDescription="Снять фильтр"
+            if(sub==null && category!=null) {
+                compoundDrawablePadding=6.dp
+                setCompoundDrawablesRelative(requireNotNull(getDrawable(categoryArt(category.icon).drawable)).apply {
+                    setBounds(0,0,20.dp,20.dp)
+                },null,null,null)
+            }
+        }, top = 10)
     } else {
         top.put(segment(listOf("Все", "Расходы", "Доходы", "Переводы"), historyFilter.kind?.let { it.ordinal + 1 } ?: 0) {
             reload(historyFilter.copy(kind = Kind.entries.getOrNull(it - 1)))
@@ -259,7 +268,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
 
 internal fun MainActivity.entryDetails(entry: Entry) {
     val cat = entry.category
-    val sheet = Sheet(this, "${cat.icon}  ${cat.name}")
+    val sheet = Sheet(this, cat.name)
     sheet.heading.showCategory(cat, entry.subcategory, preferences.storeIcons, true)
     val body = sheet.body
     sheet.text(cat.kind.singular + if (cat.archived) " · категория в архиве" else "")

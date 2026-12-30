@@ -20,7 +20,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         return
     }
     val kind = category.kind
-    val sheet = Sheet(this, "${category.icon}  ${category.name}")
+    val sheet = Sheet(this, category.name)
     var occurred = original?.time ?: LocalDateTime.now().withNano(0)
     var card = original?.card ?: preferences.defaultCard?.label.orEmpty()
     var sub = original?.subcategory.orEmpty()
@@ -145,7 +145,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         val labels = (cardOptions + card).filter(String::isNotBlank).distinct()
         val titles = listOf("Без карты") + labels + "Добавить карту"
         choose("Карта операции", titles, labels.indexOf(card) + 1, leading = { i ->
-            labels.getOrNull(i - 1)?.let { bankIcon(it) }
+            labels.getOrNull(i - 1)?.let { bankIcon() }
         }) { index ->
             if (index == titles.lastIndex) {
                 cardEditor {
@@ -202,9 +202,10 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             trip = trip?.read())
         fun save(point: Geotag?) {
             sheet.commit({ saveEntry(model.copy(geotag = point)) }) {
-                if (page == Page.HOME && original == null)
-                    selectPeriod(Period(YearMonth.from(occurred), period.yearMode))
-                else refresh(keepScroll = page == Page.HISTORY)
+                val target = Period(YearMonth.from(occurred), period.yearMode)
+                if (page == Page.HOME && original == null && period.budgetKey != target.budgetKey)
+                    selectPeriod(target)
+                else refresh(keepScroll = page == Page.HISTORY || page == Page.HOME)
             }
         }
         if (location != null) location.save(::save)

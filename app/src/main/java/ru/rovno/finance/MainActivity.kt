@@ -72,6 +72,7 @@ class MainActivity : Activity() {
         val color = when {
             page==Page.HOME && noticesOpen -> noticeBackground
             page==Page.HOME && (content.getChildAt(0)?.scrollY ?: 0) < NOTICE_HEIGHT_DP.dp -> noticeTint
+            page==Page.HOME -> FinanceStyle.canvas
             else -> backdrop
         }
         if (Build.VERSION.SDK_INT < 30) {
@@ -433,19 +434,25 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun renderNav() {
+        val home=page==Page.HOME
+        val base=if(home) FinanceStyle.canvas else backdrop
+        backgroundRoot.setBackgroundColor(base)
+        window.navigationBarColor=base
+        navigation.background=if(home) shape(FinanceStyle.bar,22,FinanceStyle.border) else null
         navigation.removeAllViews()
         for (item in Page.entries) {
             if (item == Page.HISTORY) continue
             val active = page == item || (page == Page.HISTORY && item == Page.HOME)
-            val color = if (active) blue else muted
+            val color = if(home) { if(active) FinanceStyle.accent else FinanceStyle.secondary } else if (active) blue else muted
             val tab = column().apply {
                 gravity = Gravity.CENTER
                 isSelected = active
                 pad(1, 7)
                 put(icon(item.icon, color, 23), 23.dp, 23.dp)
                 put(figure(item.title, if (resources.configuration.screenWidthDp < 365) 9 else 10,
-                    color, Gravity.CENTER).single(), top = 4)
+                    color, Gravity.CENTER).single().apply { if(home) financeFont() }, top = 4)
                 tap { go(item) }
             }
             navigation.put(tab, 0, wrap, 1f)

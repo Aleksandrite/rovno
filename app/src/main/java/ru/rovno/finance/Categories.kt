@@ -1,10 +1,7 @@
 package ru.rovno.finance
 
-import android.icu.lang.UCharacter
-import android.icu.lang.UProperty
-import android.icu.text.BreakIterator
 import android.view.Gravity
-import android.os.Build
+import android.view.View
 import java.math.BigDecimal
 
 internal fun MainActivity.categoryActions(category:Category,currentPlan:BigDecimal) = buildList {
@@ -45,43 +42,18 @@ private fun MainActivity.confirmEntries(category: Category) {
     sheet.show()
 }
 
-private val icons = listOf("🛍️","🛒","🍔","☕","🍎","🍕","🍿","🥗",
-    "🚕","🚇","⛽","✈️","🚲","🏠","💡","📱",
-    "💊","🏋️","👕","💄","🐾","🎬","🎮","📚",
-    "💼","💻","💰","💳","🎁","💵","📦","⭐",
-    "🚌","🚗","🍽️","🍰","🎨","🌿","👟","💸",
-    "💐","📈","🎓","🎉","🎧","🧸","🐶","🏦")
-
-private fun oneEmoji(text: String): Boolean {
-    if (text.isEmpty()) return false
-    val clusters = BreakIterator.getCharacterInstance(russian)
-    clusters.setText(text)
-    val cp = text.codePointAt(0)
-    if (clusters.next() != text.length) return false
-    if (cp <= 127) return text.endsWith('\u20e3')
-    return if (Build.VERSION.SDK_INT >= 28) UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
-    else Character.getType(cp) == Character.OTHER_SYMBOL.toInt()
-}
-
-private fun MainActivity.pickEmoji(onChosen: (String) -> Unit) {
-    val sheet = Sheet(this, "Выберите эмодзи")
-    val columns = if (resources.configuration.screenWidthDp < 360) 6 else 8
-    for (line in icons.chunked(columns)) {
-        val bar = sheet.body.put(row(), top = 3)
-        line.forEach { symbol ->
-            bar.put(label(symbol, 22, ink, false, Gravity.CENTER).apply {
-                tap { sheet.close(); onChosen(symbol) }
-            }, 0, 44.dp, 1f)
+private fun MainActivity.pickCategoryIcon(onChosen: (String) -> Unit) {
+    val sheet = Sheet(this, "Выберите значок")
+    val columns = ((resources.configuration.screenWidthDp-36)/48).coerceIn(5,8)
+    for (line in financeArt.keys.chunked(columns)) {
+        val bar = sheet.body.put(row(), top=4)
+        line.forEach { id ->
+            val slot=bar.put(column().apply { gravity=Gravity.CENTER },0,48.dp,1f)
+            val item=slot.put(FinanceGlass(this,id),44.dp,44.dp)
+            item.tap { onChosen(id); sheet.closeAnimated() }
+            slot.setOnClickListener { item.performClick() }
         }
-    }
-    sheet.caption("Или введите свой эмодзи")
-    val custom = sheet.body.put(input("Эмодзи").apply {
-        gravity = Gravity.CENTER
-        textSize = 23f
-    }, top = 6)
-    sheet.action("Выбрать") {
-        if (!oneEmoji(custom.value)) custom.invalid("Введите один эмодзи")
-        else { sheet.close(); onChosen(custom.value) }
+        repeat(columns-line.size) { bar.put(View(this),0,1,1f) }
     }
     sheet.show()
 }
@@ -91,19 +63,22 @@ fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, currentP
     val month = period.month
     val annual = period.yearMode
     var selection = category?.icon
-    val emoji = sheet.body.put(label("", 16, blue, true, Gravity.CENTER), wrap, wrap, align = Gravity.CENTER_HORIZONTAL)
-    fun renderEmoji() {
-        emoji.text = selection ?: "Выбрать"
-        emoji.contentDescription = if (selection == null) "Выбрать значок" else "Изменить значок"
-        emoji.textSize = if (selection == null) 16f else 38f
-        emoji.background = if (selection == null) shape(field, 16, stroke) else null
-        emoji.text = styledEmoji(selection ?: "Выбрать", emoji.textSize)
-        emoji.minimumWidth = 72.dp
-        emoji.minimumHeight = if (selection == null) 50.dp else 72.dp
-        emoji.pad(if (selection == null) 24 else 8, 8)
+    val iconSlot=sheet.body.put(column().apply { gravity=Gravity.CENTER },wrap,64.dp,align=Gravity.CENTER_HORIZONTAL)
+    fun renderIcon() {
+        iconSlot.removeAllViews()
+        val current=selection
+        val choice=if(current!=null) {
+            iconSlot.put(FinanceGlass(this,current),64.dp,64.dp)
+        } else iconSlot.put(label("Выбрать",16,blue,true,Gravity.CENTER).apply {
+            contentDescription="Выбрать значок"
+            background=shape(field,16,stroke)
+            minimumWidth=72.dp
+            minimumHeight=50.dp
+            pad(24,8)
+        },wrap,wrap)
+        choice.tap { pickCategoryIcon { selection=it; renderIcon() } }
     }
-    renderEmoji()
-    emoji.tap { pickEmoji { selection = it; renderEmoji() } }
+    renderIcon()
     sheet.caption("Название")
     val name = sheet.body.put(input("Например, Спорт", category?.name.orEmpty(), limit = 48), top = 6)
     sheet.caption(if (!annual) kind.planLabel else if (kind == Kind.EXPENSE) "Годовой лимит" else "План доходов на год")
@@ -146,7 +121,7 @@ fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, currentP
         val icon = selection
         when {
             name.value.isBlank() -> name.invalid("Введите название")
-            icon == null -> pickEmoji { selection = it; renderEmoji() }
+            icon == null -> pickCategoryIcon { selection = it; renderIcon() }
             target == null -> plan.invalid("Введите сумму или оставьте поле пустым")
             else -> {
                 val updated = draft.copy(name=name.value,icon=icon,shopping=shopping?.isChecked == true)
