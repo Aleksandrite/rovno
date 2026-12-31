@@ -35,6 +35,71 @@ import java.time.LocalDateTime
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
 class ScreensTest {
+    @Test fun pickerColorsAndTime() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            val cat = db.categories().first { it.name == "Продукты" }
+            db.saveCategory(cat.copy(subcategories = listOf("Лента","Магнит"), customSubs = true))
+            db.saveCard(Card(0,"Сбербанк","6170",2),true)
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Продукты") != null }
+            root.click("Продукты")
+            val form = dialogRoot
+            form.click("Без подкатегории")
+            capture(dialogRoot, "sub-select")
+            dialogRoot.click("Изменить Лента")
+            assertNull(dialogRoot.find("Чёрный"))
+            capture(dialogRoot, "sub-edit")
+            dialogRoot.click("Фиолетовый")
+            dialogRoot.all().filterIsInstance<EditText>().single().setText("Пятёрочка")
+            dialogRoot.click("Сохранить")
+            await { dialogRoot === form }
+            form.click("Без подкатегории")
+            dialogRoot.all().filterIsInstance<EditText>().single().setText("пят")
+            assertNull(dialogRoot.find("Магнит"))
+            dialogRoot.click("Пятёрочка")
+            form.click("Сбербанк  •• 6170")
+            capture(dialogRoot, "card-select")
+            dialogRoot.click("Изменить Сбербанк  •• 6170")
+            capture(dialogRoot, "card-edit")
+            dialogRoot.click("Чёрный")
+            dialogRoot.all().filterIsInstance<EditText>().first().setText("Банк")
+            dialogRoot.click("Сохранить")
+            await { form.find("Банк  •• 6170") != null }
+            form.click("Дата и время")
+            assertEquals(3, dialogRoot.all().filterIsInstance<ListView>().count())
+            dialogRoot.click("Закрыть")
+            var result: LocalDateTime? = null
+            host.operationTime(LocalDateTime.of(2027,1,4,11,30)) { result = it }
+            capture(dialogRoot, "operation-time")
+            val wheels = dialogRoot.all().filterIsInstance<ListView>().toList()
+            assertNotNull(dialogRoot.find("Выбрать 4 янв. 2027 в 11:30"))
+            val target = wheels.first().getPositionForView(dialogRoot.find("4 янв. 2027")!!)
+            wheels.first().setSelectionFromTop(target - 1, 0)
+            wheels.last().setSelectionFromTop(31, 0)
+            capture(dialogRoot, "operation-shift")
+            dialogRoot.click("Выбрать 5 янв. 2027 в 11:31")
+            assertEquals(LocalDateTime.of(2027,1,5,11,31),result)
+            for (time in listOf("00:00", "23:59")) {
+                val edge = LocalDateTime.parse("2027-01-04T$time")
+                host.operationTime(edge) { result = it }
+                capture(dialogRoot, "operation-" + time.replace(":", ""))
+                dialogRoot.click("Выбрать 4 янв. 2027 в $time")
+                assertEquals(edge, result)
+            }
+            Ledger(ctx).use { db ->
+                assertEquals(1,db.preferences().defaultCard!!.color)
+                val saved = db.categories().first { it.name=="Продукты" }
+                assertEquals(6,saved.subIcon("Пятёрочка",true).tone)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+
     @Test @Config(qualifiers="ru-rRU-w320dp-h760dp-port-xhdpi")
     fun forecastNarrowChat() {
         val today=java.time.LocalDate.now()
@@ -4017,7 +4082,7 @@ class ScreensTest {
         await { root.find("Покупки") != null }
         root.click("Продукты")
         dialogRoot.click("Без подкатегории")
-        dialogRoot.click("＋  Добавить")
+        dialogRoot.click("Добавить подкатегорию")
         dialogRoot.all().filterIsInstance<EditText>().single().setText("Пятёрочка")
         dialogRoot.click("Добавить")
         await { dialogRoot.find("Сканировать чек")!=null }
@@ -4255,7 +4320,7 @@ class ScreensTest {
         val form = dialogRoot
         form.all().filterIsInstance<EditText>().first().setText("120.037")
         form.click("Без подкатегории")
-        dialogRoot.click("＋  Добавить")
+        dialogRoot.click("Добавить подкатегорию")
         val title = dialogRoot.all().filterIsInstance<EditText>().single()
         title.setText("кофе")
         dialogRoot.click("Добавить")
@@ -5127,10 +5192,10 @@ class ScreensTest {
         dialogRoot.click("Без подкатегории")
         capture(dialogRoot,"restaurants")
         assertNull(dialogRoot.find("Burger King"))
-        dialogRoot.click("＋  Добавить")
+        dialogRoot.click("Добавить подкатегорию")
         dialogRoot.all().filterIsInstance<EditText>().single().setText("Rostics")
         dialogRoot.click("Добавить")
-        await { dialogRoot.find("Кофе и рестораны")!=null }
+        await { dialogRoot.find("Rostics") != null && dialogRoot.find("Добавить расход") != null }
         assertEquals(2, (dialogRoot.all().filterIsInstance<FinanceGlass>().single().parent as ViewGroup).childCount)
         dialogRoot.click("Закрыть")
         root.click("Поездки")
@@ -5159,7 +5224,7 @@ class ScreensTest {
         edit.click("Энгельс")
         dialogRoot.click("Саратов")
         edit.click("Автобусы")
-        dialogRoot.click("＋  Добавить")
+        dialogRoot.click("Добавить подкатегорию")
         dialogRoot.all().filterIsInstance<EditText>().single().setText("Поезда")
         dialogRoot.click("Добавить")
         await { edit.find("Поезда")!=null }

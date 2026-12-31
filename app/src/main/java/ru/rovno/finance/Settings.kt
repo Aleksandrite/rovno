@@ -1,6 +1,5 @@
 package ru.rovno.finance
 
-import android.text.InputType
 import android.view.View
 import android.widget.Switch
 
@@ -107,14 +106,8 @@ fun MainActivity.settings(): View = header().apply {
     cards.put(label("Карта по умолчанию", 14, muted), top = 14)
     val current = preferences.defaultCard
     cards.put(picker(current?.label ?: "Без карты", bankIcon(), 28) {
-        val options = listOf("Без карты") + preferences.cards.map { it.label } + "Добавить карту"
-        choose("Карта по умолчанию", options, preferences.cards.indexOf(current) + 1,
-            leading = { preferences.cards.getOrNull(it - 1)?.let { bankIcon() } }) { index ->
-            if (index == options.lastIndex) cardEditor(default = true)
-            else {
-                val id = preferences.cards.getOrNull(index - 1)?.id ?: 0L
-                query({ setDefault(id) }) { refresh(true) }
-            }
+        pickCard(current?.label.orEmpty(), true) { selected ->
+            query({ setDefault(selected?.id ?: 0L) }) { refresh(true) }
         }
     }.first, top = 7)
     if (preferences.cards.isEmpty()) {
@@ -123,7 +116,7 @@ fun MainActivity.settings(): View = header().apply {
     } else for (card in preferences.cards) {
         cards.divider(14)
         val item = cards.put(row().apply { tap { cardEditor(card) } }, top = 12)
-        item.put(bankIcon(38, card == current), 38.dp, 38.dp)
+        item.put(cardSymbol(card), 46.dp, 32.dp)
         item.put(label(card.label, 16, ink, true), 0, wrap, 1f, left = 12)
         item.put(icon(R.drawable.ic_edit, muted, 20, 40, description = "Изменить карту"), 40.dp, 40.dp)
     }
@@ -178,40 +171,4 @@ fun MainActivity.settings(): View = header().apply {
     info.put(icon(R.drawable.ic_shield, muted, 21), 21.dp, 21.dp)
     info.put(label("Данные хранятся на устройстве. Все суммы в рублях.", 13, muted), 0, wrap, 1f, left = 10)
     put(label("Ровно · Версия ${BuildConfig.VERSION_NAME}", 14, muted, false, android.view.Gravity.CENTER), top = 18)
-}
-
-fun MainActivity.cardEditor(card: Card? = null, default: Boolean = preferences.cards.isEmpty(),
-                            onSaved: ((Card) -> Unit)? = null) {
-    val sheet = Sheet(this, if (card == null) "Новая карта" else "Изменить карту")
-    sheet.caption("Банк")
-    val bank = sheet.body.put(input("Название банка", card?.bank.orEmpty(), limit = 60), top = 6)
-    sheet.caption("Последние 4 цифры • необязательно")
-    val digits = sheet.body.put(input("0000", card?.digits.orEmpty(), limit = 4).apply {
-        inputType = InputType.TYPE_CLASS_NUMBER
-    }, top = 6)
-    val current = card != null && card.id == preferences.defaultId
-    val isDefault = sheet.body.put(toggle("По умолчанию", if (card == null) default else current), top = 12)
-    sheet.action("Сохранить") {
-        when {
-            bank.value.isBlank() -> bank.invalid("Введите название банка")
-            !digits.value.matches(Regex("[0-9]{0,4}")) -> digits.invalid("Укажите до 4 цифр")
-            else -> {
-                val model = Card(card?.id ?: 0, bank.value, digits.value)
-                val select = isDefault.isChecked
-                sheet.commit({
-                    val id = saveCard(model, select)
-                    model.copy(id = id)
-                }) { saved ->
-                    onSaved?.invoke(saved)
-                    refresh(true)
-                }
-            }
-        }
-    }
-    if (card != null) sheet.body.put(button("Удалить карту", danger = true) {
-        confirm("Удалить карту?", "В истории останется название карты на момент операции.", "Удалить") {
-            sheet.commit({ deleteCard(card.id) })
-        }
-    }, top = 10)
-    sheet.show()
 }

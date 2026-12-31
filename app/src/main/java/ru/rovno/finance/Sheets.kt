@@ -36,6 +36,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             return pull.dispatch(event) { super.dispatchTouchEvent(it) }
         }
     }
+    internal var pullByHeaderOnly = false
     private lateinit var pull:SheetPull
     private var slide:android.animation.ValueAnimator?=null
     val subtitleView=subtitle?.let { host.label(it,14,muted,false,Gravity.CENTER) }
@@ -184,7 +185,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         pull=SheetPull(chrome,scroll,{
             stopSlide()
             chrome.translationY
-        },::place) { close,speed ->
+        },::place, headerOnly = { pullByHeaderOnly }) { close,speed ->
             if(close) dismissDown(speed) else animateTo(0f)
         }
         dialog.setOnDismissListener {
@@ -336,9 +337,9 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     fun action(title: String, danger: Boolean = false, onClick: () -> Unit) =
         body.put(host.button(title, true, danger, onClick), top = 20)
 
-    internal fun financeAction(title: String, keypad: View? = null, onClick: () -> Unit) {
+    internal fun financeAction(title: String, keypad: View? = null, onClick: () -> Unit): TextView {
         val footer = chrome.put(host.column().apply { setPadding(20.dp, 10.dp, 20.dp, 26.dp) })
-        footer.put(host.button(title, true, action = onClick).apply {
+        val action = footer.put(host.button(title, true, action = onClick).apply {
             minimumHeight = 54.dp
             textSize = 17f
             financeFont(760)
@@ -348,6 +349,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         if (keypad != null) {
             chrome.put(keypad)
         }
+        return action
     }
 
     fun option(title: String, icon: Int, danger: Boolean = false, onClick: () -> Unit) {

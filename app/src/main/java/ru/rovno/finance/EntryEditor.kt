@@ -1,7 +1,5 @@
 package ru.rovno.finance
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.view.Gravity
 import android.view.View
 import android.widget.TextView
@@ -124,13 +122,13 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
     }
     val trip = if (category.isTravel() || original?.trip != null) TripEditor(this, sheet.body, original?.trip) else null
     val details = entryGroup(sheet.body)
+    var optionsCategory = category
     lateinit var subLabel: TextView
     fun selectSub(value: String) {
         sub = value
         subLabel.text = sub.ifBlank { "Без подкатегории" }
-        sheet.entryInitial(category.initial(sub, preferences.storeIcons))
+        sheet.entryInitial(optionsCategory.subIcon(sub, preferences.storeIcons))
     }
-    var optionsCategory = category
     subLabel = entryPicker(details, R.drawable.ic_grid, "Подкатегория", sub.ifEmpty { "Без подкатегории" }) {
         pickSub(optionsCategory,sub) { edited,value ->
             optionsCategory=edited
@@ -140,46 +138,27 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
     selectSub(sub)
 
     lateinit var cardLabel: TextView
-    val cardOptions = preferences.cards.map { it.label }.toMutableList()
     cardLabel = entryPicker(details, R.drawable.ic_card, "Карта", card.ifEmpty { "Без карты" }) {
-        val labels = (cardOptions + card).filter(String::isNotBlank).distinct()
-        val titles = listOf("Без карты") + labels + "Добавить карту"
-        choose("Карта операции", titles, labels.indexOf(card) + 1, leading = { i ->
-            labels.getOrNull(i - 1)?.let { bankIcon() }
-        }) { index ->
-            if (index == titles.lastIndex) {
-                cardEditor {
-                    card = it.label
-                    cardLabel.text = card
-                    cardOptions.add(card)
-                }
-            } else {
-                card = labels.getOrNull(index - 1).orEmpty()
-                cardLabel.text = titles[index]
-            }
+        pickCard(card) {
+            card = it?.label.orEmpty()
+            cardLabel.text = card.ifEmpty { "Без карты" }
         }
     }
 
     val whenRow = entryLine(details, R.drawable.ic_date, "Дата и время")
     val dateLabel = whenRow.put(label(occurred.toLocalDate().label(), entryTextSize,
         align = Gravity.END or Gravity.CENTER_VERTICAL).financeFont(630), 0, wrap, 1f, left = 4)
-    whenRow.tap {
-        DatePickerDialog(this, { _, y, m, d ->
-            occurred = LocalDateTime.of(java.time.LocalDate.of(y, m + 1, d), occurred.toLocalTime())
-            refreshProducts()
-            dateLabel.text = occurred.toLocalDate().label()
-        }, occurred.year, occurred.monthValue - 1, occurred.dayOfMonth).also { showPicker(it) }
-    }
     whenRow.put(label("·", 15, FinanceStyle.secondary), wrap, left = 5)
     val timeLabel = whenRow.put(label(occurred.format(clockFormat), entryTextSize,
         align = Gravity.CENTER).financeFont(630), wrap, 48.dp, left = 5)
     whenRow.put(icon(R.drawable.ic_next, FinanceStyle.secondary, 16), 16.dp, 16.dp, left = 6)
-    timeLabel.tap {
-        TimePickerDialog(this, { _, hour, minute ->
-            occurred = occurred.withHour(hour).withMinute(minute).withSecond(0)
+    whenRow.tap {
+        operationTime(occurred) {
+            occurred = it
             refreshProducts()
-            timeLabel.text = occurred.format(clockFormat)
-        }, occurred.hour, occurred.minute, true).also { showPicker(it) }
+            dateLabel.text = it.toLocalDate().label()
+            timeLabel.text = it.format(clockFormat)
+        }
     }
     val location = if (original == null && kind == Kind.EXPENSE && preferences.expenseLocations)
         ExpenseLocation(this, sheet, details) else null

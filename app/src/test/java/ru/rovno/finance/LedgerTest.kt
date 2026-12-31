@@ -25,7 +25,7 @@ class LedgerTest {
         val id = ledger.saveEntry(entry)
         ledger.close()
         ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
-        assertEquals(16, ledger.readableDatabase.version)
+        assertEquals(17, ledger.readableDatabase.version)
         assertEquals(title.priceKey(), alias.priceKey())
         assertNotEquals(title.priceKey(), "Молоко 2,5% 900 мл".priceKey())
         assertEquals("кг", "Сыр 250 г".packageSize()!!.unit)
@@ -141,7 +141,7 @@ class LedgerTest {
         ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
         assertEquals(1000.toBigDecimal(), ledger.report(period).plans[expense.id])
         assertTrue(ledger.report(period.copy(yearMode = true)).plans.isEmpty())
-        assertEquals(16, ledger.readableDatabase.version)
+        assertEquals(17, ledger.readableDatabase.version)
     }
 
     @Test fun planStartsAtSelectionAndCanBeCleared() {
@@ -197,7 +197,7 @@ class LedgerTest {
         ledger.writableDatabase.version = 5
         ledger.close()
         ledger = Ledger(ctx, "test.db")
-        assertEquals(16, ledger.readableDatabase.version)
+        assertEquals(17, ledger.readableDatabase.version)
         assertTrue(ledger.preferences().expenseLocations)
         assertFalse(ledger.preferences().storeIcons)
         assertNull(ledger.history().single().geotag)
@@ -267,7 +267,7 @@ class LedgerTest {
         ledger.writableDatabase.version = 3
         ledger.close()
         ledger = Ledger(ctx, "test.db")
-        assertEquals(16, ledger.readableDatabase.version)
+        assertEquals(17, ledger.readableDatabase.version)
         assertEquals(1, ledger.categories().count { it.name.isMarketName() })
         assertEquals(listOf(product), ledger.products(id))
         val line = product.copy(receiptCost = "217.409".toBigDecimal())
@@ -304,7 +304,7 @@ class LedgerTest {
         assertEquals(cardId, ledger.preferences().defaultId)
         assertFalse(ledger.preferences().requireWord)
         assertEquals("0.123456", ledger.report(period).closing.expense.exact())
-        assertEquals(16, ledger.readableDatabase.version)
+        assertEquals(17, ledger.readableDatabase.version)
         assertTrue(ledger.categories().any { it.name.isMarketName() })
         assertTrue(ledger.preferences().storeIcons)
         assertEquals(listOf("40","50","55"),ledger.presets(ledger.categories().first { it.name=="Транспорт" }.id).map { it.exact() })

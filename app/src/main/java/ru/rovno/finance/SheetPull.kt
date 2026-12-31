@@ -13,6 +13,7 @@ internal class SheetPull(
     private val grab:()->Float,
     private val move:(Float)->Unit,
     upward:Boolean=false,
+    private val headerOnly: () -> Boolean = { false },
     private val settle:(Boolean,Float)->Unit
 ) {
     private val direction=if(upward) -1 else 1
@@ -43,6 +44,7 @@ internal class SheetPull(
             if(x<pos[0] || x>=pos[0]+panel.width || y<pos[1] || y>=pos[1]+panel.height) return child(e)
             scroll.getLocationOnScreen(pos)
             header=y<pos[1]
+            if (!header && headerOnly()) return child(e)
             tracker=VelocityTracker.obtain()
         }
         if(swallow) return true

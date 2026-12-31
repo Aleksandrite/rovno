@@ -57,10 +57,11 @@ data class Category(
     val id: Long, val kind: Kind, val name: String, val icon: String,
     val subcategories: List<String> = emptyList(),
     val shopping: Boolean = false, val archived: Boolean = false,
-    val customSubs: Boolean = false, val debt: Boolean = false
+    val customSubs: Boolean = false, val debt: Boolean = false,
+    val letterColors: Map<String, Int> = emptyMap()
 )
 
-data class Card(val id: Long, val bank: String, val digits: String) {
+data class Card(val id: Long, val bank: String, val digits: String, val color: Int = 0) {
     val label: String get() = if (digits.isBlank()) bank else "$bank  •• $digits"
 }
 

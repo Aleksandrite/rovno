@@ -11,6 +11,26 @@ import java.time.*
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[32])
 class BackupTest {
+    @Test fun pickerColorsRoundTripAndLegacyDefaults() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val key = ByteArray(32)
+        Ledger(ctx, "picker.db").use { db ->
+            val category = db.categories().first { it.name == "Продукты" }
+            db.saveCategory(category.copy(letterColors = mapOf("магазин" to 6)))
+            db.saveCard(Card(0, "Банк", "0123", 1), true)
+            val snapshot = db.makeCopy(key, 0)
+            Ledger(ctx, "restored.db").use { copy ->
+                readCopy(snapshot, key, copy)
+                assertEquals(1, copy.preferences().defaultCard!!.color)
+                assertEquals(6, copy.categories().first { it.id == category.id }.letterColors["магазин"])
+                db.writableDatabase.version = 16
+                readCopy(db.makeCopy(key, 0), key, copy)
+                assertEquals(0, copy.preferences().defaultCard!!.color)
+                assertTrue(copy.categories().first { it.id == category.id }.letterColors.isEmpty())
+            }
+        }
+    }
+
     @Test fun linkedDepositRoundTripAndCancellation() {
         val ctx=RuntimeEnvironment.getApplication()
         val key=ByteArray(32)

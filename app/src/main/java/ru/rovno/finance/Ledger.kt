@@ -35,7 +35,7 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
 
 private const val CUSTOM_LIST = 2
 
-class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 16) {
+class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 17) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
@@ -45,10 +45,10 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT NOT NULL,
             icon TEXT NOT NULL, subs TEXT NOT NULL, shopping INTEGER NOT NULL,
             archived INTEGER NOT NULL DEFAULT 0, custom_subs INTEGER NOT NULL DEFAULT 0,
-            debt INTEGER NOT NULL DEFAULT 0)""")
+            debt INTEGER NOT NULL DEFAULT 0, letter_colors TEXT NOT NULL DEFAULT '{}')""")
         db.execSQL("""CREATE TABLE card (
             id INTEGER PRIMARY KEY AUTOINCREMENT, bank TEXT NOT NULL, digits TEXT NOT NULL,
-            UNIQUE(bank, digits))""")
+            card_color INTEGER NOT NULL DEFAULT 0, UNIQUE(bank, digits))""")
         db.execSQL("CREATE TABLE preferences (default_id INTEGER NOT NULL, require_word INTEGER NOT NULL)")
         db.execSQL("INSERT INTO preferences VALUES (0, 1)")
         // Card and subcategory labels are snapshots, independent of changes to the pickers.
@@ -149,6 +149,14 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         }
         if (oldVersion < 15) ensureMobileCategory(db)
         if (oldVersion < 16) db.createTileOrder()
+        if (oldVersion < 17) {
+            fun missing(table: String, column: String) = db.rawQuery("SELECT * FROM $table LIMIT 0", null)
+                .use { it.getColumnIndex(column) < 0 }
+            if (missing("category", "letter_colors"))
+                db.execSQL("ALTER TABLE category ADD COLUMN letter_colors TEXT NOT NULL DEFAULT '{}'")
+            if (missing("card", "card_color"))
+                db.execSQL("ALTER TABLE card ADD COLUMN card_color INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     // Keep the mobile category for old ledgers without adding any carriers.
@@ -245,7 +253,11 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     internal fun Cursor.category(start: Int = 0) = Category(getLong(start), Kind.valueOf(getString(start + 1)),
         getString(start + 2), categoryIconId(getString(start + 3),getString(start + 2),Kind.valueOf(getString(start + 1))),
         getString(start + 4).split('\n').filter(String::isNotBlank),
-        getInt(start + 5) != 0, getInt(start + 6) != 0, getInt(start + 7) != 0, getInt(start + 8) != 0)
+        getInt(start + 5) != 0, getInt(start + 6) != 0, getInt(start + 7) != 0, getInt(start + 8) != 0, getColumnIndex("letter_colors").takeIf { it >= 0 }
+            ?.let { getString(it) }?.takeUnless { it == "{}" }?.let { raw ->
+                val json = org.json.JSONObject(raw)
+                json.keys().asSequence().associateWith { json.optInt(it) }
+            }.orEmpty())
         .let { if(getInt(start + 7)==1) it.withoutLegacySuggestions() else it }
 
     fun saveCategory(
@@ -253,9 +265,12 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         renames: List<Pair<String,String>> = emptyList(), annual: Boolean = false
     ) = writableDatabase.atomic {
         require(category.name.isNotBlank() && category.icon.isNotBlank())
-        val id = if (category.id == 0L) insertOrThrow("category", null, category.fields())
+        val fields = category.fields().apply {
+            put("letter_colors", org.json.JSONObject(category.letterColors).toString())
+        }
+        val id = if (category.id == 0L) insertOrThrow("category", null, fields)
         else {
-            check(update("category", category.fields(), "id=? AND kind=? AND archived=0",
+            check(update("category", fields, "id=? AND kind=? AND archived=0",
                 arrayOf(category.id.toString(), category.kind.name)) == 1)
             category.id
         }
@@ -296,8 +311,8 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     fun preferences(): Preferences {
-        val cards = readableDatabase.rawQuery("SELECT id, bank, digits FROM card ORDER BY id", null)
-            .readRows { Card(getLong(0), getString(1), getString(2)) }
+        val cards = readableDatabase.rawQuery("SELECT id, bank, digits, card_color FROM card ORDER BY id", null)
+            .readRows { Card(getLong(0), getString(1), getString(2), getInt(3)) }
         return readableDatabase.rawQuery("SELECT default_id, require_word, store_icons, expense_locations FROM preferences", null).use {
             it.moveToFirst()
             Preferences(cards, it.getLong(0), it.getInt(1) != 0, it.getInt(2) != 0, it.getInt(3) != 0)
@@ -306,7 +321,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
 
     fun saveCard(card: Card, makeDefault: Boolean) = writableDatabase.atomic {
         require(card.bank.isNotBlank() && card.digits.matches(Regex("[0-9]{0,4}")))
-        val data = values("bank" to card.bank, "digits" to card.digits)
+        val data = values("bank" to card.bank, "digits" to card.digits, "card_color" to card.color.toLong())
         val id = if (card.id == 0L) insertOrThrow("card", null, data) else {
             check(update("card", data, "id=?", arrayOf(card.id.toString())) == 1)
             card.id

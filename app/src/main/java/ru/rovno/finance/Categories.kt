@@ -214,7 +214,7 @@ fun MainActivity.categoryEditor(kind: Kind, category: Category? = null, currentP
     sheet.hasUnsavedChanges = {
         name.value != original.name || selection != category?.icon ||
             plan.value.replace(" ", "") != initialPlan || (shopping?.isChecked == true) != original.shopping ||
-            draft.subcategories != original.subcategories || renames.isNotEmpty()
+            draft.letterColors != original.letterColors || draft.subcategories != original.subcategories || renames.isNotEmpty()
     }
     sheet.financeAction(if (category == null) "Создать категорию" else "Сохранить") {
         val target = when {

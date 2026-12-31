@@ -122,7 +122,7 @@ internal fun Category.initial(sub:String,enabled:Boolean):Int? {
     }
 }
 
-internal data class SubIcon(val base:Int,val letter:Int?) {
+internal data class SubIcon(val base:Int,val letter:Int?,val tone:Int=0) {
     fun drawable(context:Context):Drawable {
         val art=requireNotNull(context.getDrawable(base))
         if(letter==null) return art
@@ -131,7 +131,9 @@ internal data class SubIcon(val base:Int,val letter:Int?) {
             setColor(0xff303349.toInt())
             setStroke(1.dp,0xff12131b.toInt())
         }
-        return object:LayerDrawable(arrayOf(art,badge,requireNotNull(context.getDrawable(letter)))) {
+        val glyph = requireNotNull(context.getDrawable(letter)).mutate()
+        if (tone > 1) glyph.setTint(pickerTone(tone).letter)
+        return object:LayerDrawable(arrayOf(art,badge,glyph)) {
             override fun onBoundsChange(bounds:Rect) {
                 val size=minOf(bounds.width(),bounds.height())
                 val x=bounds.centerX()-size/2
@@ -145,7 +147,7 @@ internal data class SubIcon(val base:Int,val letter:Int?) {
 }
 
 internal fun Category.subIcon(sub:String,enabled:Boolean) =
-    SubIcon(categoryArt(icon).drawable,initial(sub,enabled))
+    SubIcon(categoryArt(icon).drawable,initial(sub,enabled),letterColors[sub.subKey()] ?: 0)
 
 internal fun Context.subImage(icon:SubIcon) = ImageView(this).apply {
     setImageDrawable(icon.drawable(context))

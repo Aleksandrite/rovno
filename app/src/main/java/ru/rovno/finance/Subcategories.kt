@@ -3,33 +3,69 @@ package ru.rovno.finance
 import android.view.Gravity
 
 
-private fun MainActivity.subName(names: List<String>, index: Int = -1, done: (Sheet,String) -> Unit) {
-    val edit = Sheet(this,if (index<0) "Новая подкатегория" else "Изменить подкатегорию")
-    val field = edit.body.put(input("Название",names.getOrNull(index).orEmpty(),limit=60),top=4)
-    edit.action(if (index<0) "Добавить" else "Сохранить") {
+private fun MainActivity.subName(category: Category, names: List<String>, index: Int = -1,
+        remove: (() -> Unit)? = null, done: (Sheet, String, Map<String, Int>) -> Unit) {
+    val old = names.getOrNull(index).orEmpty()
+    val edit = Sheet(this, if (index < 0) "Новая подкатегория" else "Изменить подкатегорию",
+        finance = true, overline = label(category.name, 14, FinanceStyle.accent).financeFont())
+    val visible = preferences.storeIcons && category.hasInitials()
+    var tone = category.letterColors[old.subKey()] ?: 0
+    edit.caption("Название")
+    val box = edit.body.put(row().apply {
+        background = FinanceStyle.inputBox()
+        pad(10, 4)
+    }, top = 7)
+    val symbol = if (visible) box.put(android.widget.ImageView(this), 42.dp, 42.dp) else null
+    val field = box.put(input("Название", old, limit = 60).financeFont().apply {
+        background = null
+        pad(10, 6)
+    }, 0, wrap, 1f)
+    fun preview() {
+        symbol?.setImageDrawable(category.subIcon(field.value, true).copy(tone = tone).drawable(this))
+    }
+    preview()
+    field.watch { preview() }
+    if (visible) palette(edit.body, "Цвет буквы", tone, letters = true) {
+        tone = it
+        preview()
+    }
+    if (index >= 0) edit.text("Новое название появится и в прошлых операциях этой категории.")
+    if (remove != null) deleteOption(edit.body, "Удалить подкатегорию") {
+        confirm("Удалить подкатегорию?", "Операции останутся в истории.", "Удалить") {
+            edit.close()
+            remove()
+        }
+    }
+    edit.financeAction(if (index < 0) "Добавить" else "Сохранить") {
         val value = field.value
         when {
             value.isBlank() || '\n' in value || '\r' in value -> field.invalid("Введите название в одну строку")
             value.subKey() == "без подкатегории" || names.indices.any {
                 it != index && names[it].subKey() == value.subKey()
             } -> field.invalid("Такое название уже есть")
-            else -> done(edit,value)
+            else -> {
+                val colors = category.letterColors.toMutableMap()
+                colors.remove(old.subKey())
+                if (tone > 1) colors[value.subKey()] = tone
+                done(edit, value, colors)
+            }
         }
     }
     edit.show()
-    field.requestFocus()
+    if (index < 0) field.requestFocus()
 }
 
 internal fun MainActivity.manageSubs(category: Category, selected: String = "",
                                      save: (Sheet, Category, String, List<Pair<String,String>>) -> Unit) {
-    val editor = Sheet(this,"Подкатегории")
+    val editor = Sheet(this,"Подкатегории", finance = true)
+    var colors = category.letterColors
     val names = category.subOptions("").toMutableList()
     val renames = mutableListOf<Pair<String,String>>()
     var current = selected
     val top = editor.body.put(row())
     top.put(label(category.name.ifBlank { "Новая категория" },16,ink,true),0,wrap,1f)
     top.put(button("Готово",true) {
-        save(editor,category.copy(subcategories=names.toList(),customSubs=true),current,renames.toList())
+        save(editor,category.copy(letterColors=colors,subcategories=names.toList(),customSubs=true),current,renames.toList())
     }.apply { minimumHeight=42.dp; pad(14,8) },wrap,left=8)
     editor.text("Новое название появится и в прошлых операциях этой категории. Удаление уберёт только вариант из списка.")
     val add = editor.body.put(button("＋  Добавить подкатегорию") {},top=14)
@@ -39,10 +75,11 @@ internal fun MainActivity.manageSubs(category: Category, selected: String = "",
         if (names.isEmpty()) list.put(label("Список пуст",15,muted,false,Gravity.CENTER),top=16)
         for ((i,title) in names.withIndex()) {
             val line = list.put(row().apply { minimumHeight=58.dp },top=3)
-            val hasIcon = line.addSubIcon(category, title, preferences.storeIcons)
+            val hasIcon = line.addSubIcon(category.copy(letterColors=colors), title, preferences.storeIcons)
             val text = line.put(label(title,16,if (title==current) blue else ink),
                 0,wrap,1f,left=if (hasIcon) 10 else 0)
-            fun rename() = subName(names,i) { edit,value ->
+            fun rename() = subName(category.copy(letterColors=colors),names,i) { edit,value,changed ->
+                colors = changed
                 if (current.subKey()==title.subKey()) current=value
                 if (title != value) renames.add(title to value)
                 names[i]=value
@@ -62,7 +99,8 @@ internal fun MainActivity.manageSubs(category: Category, selected: String = "",
         }
     }
     add.setOnClickListener {
-        subName(names) { edit,value ->
+        subName(category.copy(letterColors=colors),names) { edit,value,changed ->
+            colors = changed
             names.add(0,value)
             edit.close()
             render()
@@ -90,45 +128,69 @@ internal fun MainActivity.updateSubFilters(id: Long, changes: List<Pair<String,S
 }
 
 internal fun MainActivity.pickSub(category: Category, selected: String, done: (Category,String) -> Unit) {
-    val sheet = Sheet(this,"Подкатегория")
+    val sheet = Sheet(this, "Подкатегория", finance = true,
+        overline = label(category.name, 14, FinanceStyle.accent).financeFont())
     val subs = category.subOptions(selected)
+    val search = sheet.body.put(input("Найти подкатегорию").financeFont().apply {
+        background = FinanceStyle.inputBox()
+        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+        compoundDrawablePadding = 10.dp
+        compoundDrawablesRelative.first()?.setTint(FinanceStyle.secondary)
+    }, top = 12)
+    val list = choiceGroup(sheet.body)
+    fun change(index: Int) {
+        val old = subs.getOrNull(index)
+        val remove: (() -> Unit)? = old?.let { name -> {
+            val updated = category.copy(subcategories = subs - name, customSubs = true)
+            sheet.commit({ saveCategory(updated) }) {
+                done(updated, if (selected == name) "" else selected)
+                refresh(true)
+            }
+        } }
+        subName(category, subs, index, remove) { edit, value, colors ->
+            val names = subs.toMutableList()
+            if (old == null) names.add(0, value) else names[index] = value
+            val renames = if (old != null && old != value) listOf(old to value) else emptyList()
+            val updated = category.copy(subcategories = names, customSubs = true, letterColors = colors)
+            edit.commit({ saveCategory(updated, renames = renames) }) {
+                sheet.close()
+                updateSubFilters(category.id, renames)
+                done(updated, if (old == null || old == selected) value else selected)
+                refresh(true)
+            }
+        }
+    }
+    fun render() {
+        list.removeAllViews()
+        val query = search.value.subKey()
+        for ((i, value) in (listOf("") + subs).withIndex()) {
+            val title = value.ifEmpty { "Без подкатегории" }
+            if (!title.subKey().contains(query)) continue
+            val symbol = if (value.isNotEmpty() && preferences.storeIcons && category.hasInitials())
+                subImage(category.subIcon(value, true)).apply { minimumWidth = 38.dp; minimumHeight = 38.dp }
+            else icon(R.drawable.ic_grid, FinanceStyle.secondary, 19, 38)
+            val edit: (() -> Unit)? = if (i == 0 || category.archived) null else ({ change(i-1) })
+            choice(list, title, value == selected, symbol, edit = edit) {
+                sheet.close()
+                done(category, value)
+            }
+        }
+        if (list.childCount == 0) list.put(label("Ничего не найдено", 15, muted).apply { pad(14) })
+    }
+    search.watch { render() }
+    render()
     if (!category.archived) {
-        val top = sheet.body.put(row())
-        top.put(button("＋  Добавить") {
-            subName(subs) { edit,value ->
-                val updated = category.copy(subcategories=listOf(value)+category.subOptions(""),customSubs=true)
-                edit.commit({ saveCategory(updated) }) {
-                    sheet.close()
-                    done(updated,value)
-                    refresh(true)
+        sheet.body.put(label("Управлять", 14, FinanceStyle.accent, align = Gravity.CENTER).financeFont().apply {
+            tap {
+                sheet.close()
+                editSavedSubs(category,selected) { updated, current ->
+                    done(updated,current)
+                    pickSub(updated,current,done)
                 }
             }
-        },0,wrap,1f)
-        top.put(button("Управлять") {
-            sheet.close()
-            editSavedSubs(category,selected) { updated, current ->
-                done(updated,current)
-                pickSub(updated,current,done)
-            }
-        },0,wrap,1f,left=10)
-        sheet.body.divider(12)
+        }, fill, 44.dp)
+        sheet.financeAction("Добавить подкатегорию") { change(-1) }
     }
-    val list = sheet.body.put(column(),top=6)
-    fun option(value: String) {
-        val active = value==selected
-        val line = list.put(row().apply {
-            if (active) background=shape(tint(blue,28),14)
-            pad(12,12)
-            minimumHeight=48.dp
-            tap { sheet.close(); done(category,value) }
-        })
-        val hasIcon = line.addSubIcon(category, value, preferences.storeIcons)
-        line.put(label(value.ifBlank { "Без подкатегории" },16,if (active) blue else ink,true),
-            0,wrap,1f,left=if(hasIcon) 12 else 0)
-        if (active) line.put(icon(R.drawable.ic_done,blue,22),22.dp,22.dp)
-    }
-    option("")
-    subs.forEach(::option)
     sheet.show()
 }
 
