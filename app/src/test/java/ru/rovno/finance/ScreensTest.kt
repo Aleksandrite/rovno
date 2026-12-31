@@ -3850,13 +3850,13 @@ class ScreensTest {
             assertEquals(listOf("80","110","200","300").map { shade(it) },icons.take(4).map { it.tone })
             capture(root,"finance-glass",393,880)
             root.click("Добавить категорию • Расходы")
-            dialogRoot.click("Выбрать")
+            dialogRoot.click("Выбрать значок")
             val choices=dialogRoot.all().filterIsInstance<FinanceGlass>().map {
                 financeArt.getValue(it.iconId)
             }.toList()
             assertTrue(choices.size>=96)
             assertEquals(choices.size,choices.map { it.drawable }.distinct().size)
-            assertTrue(dialogRoot.all().none { it is EditText })
+            assertEquals("Поиск по названию", dialogRoot.all().filterIsInstance<EditText>().single().hint)
             assertEquals(financeArt.values.toSet().size,choices.size)
             assertEquals(financeArt.values.toSet(),choices.toSet())
             capture(dialogRoot,"finance-art")
@@ -3924,7 +3924,7 @@ class ScreensTest {
         ui.idle()
         root.click("Редактировать")
         assertNotNull(dialogRoot.find("Годовой лимит"))
-        dialogRoot.all().filterIsInstance<EditText>().first { it.hint == "Сумма, ₽" }.setText("12000")
+        dialogRoot.all().filterIsInstance<EditText>().first { it.hint == "Без плана" }.setText("12000")
         capture(dialogRoot, "year-limit")
         dialogRoot.click("Сохранить")
         await { root.find("12 000 ₽") != null }
@@ -4316,6 +4316,82 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun categorySheetCreatesExpenseWithPlanAndSubcategories() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click("Добавить категорию • Расходы")
+            val fields = dialogRoot.all().filterIsInstance<EditText>().toList()
+            dialogRoot.click("Создать категорию")
+            assertEquals("Введите название", fields.first().error)
+            fields.first().setText("Спорт")
+            assertNull(fields.first().error)
+            fields.first().clearFocus()
+            dialogRoot.click("Выбрать значок")
+            val search = dialogRoot.all().filterIsInstance<EditText>().single()
+            search.setText("спорт")
+            assertEquals("fin:gym", dialogRoot.all().filterIsInstance<FinanceGlass>().single().iconId)
+            dialogRoot.click("Значок «Спорт»")
+            ui.idleFor(Duration.ofMillis(420))
+            dialogRoot.click("Калькулятор")
+            "3000".forEach { dialogRoot.click("Клавиша $it") }
+            dialogRoot.click("Готово")
+            assertEquals("3 000", fields.last().value)
+            dialogRoot.click("Редактировать подкатегории")
+            for (name in listOf("Бассейн", "Зал")) {
+                dialogRoot.click("＋  Добавить подкатегорию")
+                dialogRoot.all().filterIsInstance<EditText>().single().setText(name)
+                dialogRoot.click("Добавить")
+            }
+            dialogRoot.click("Готово")
+            assertNotNull(dialogRoot.find("Зал · Бассейн"))
+            capture(dialogRoot, "category-expense")
+            val shopping = dialogRoot.find("Покупки со списком товаров") as android.widget.Switch
+            shopping.performClick()
+            assertTrue(shopping.isChecked)
+            dialogRoot.click("Создать категорию")
+            await { root.find("Спорт") != null }
+            Ledger(host).use { db ->
+                val report = db.report(host.period)
+                val saved = report.categories.single { it.name == "Спорт" }
+                assertEquals("fin:gym", saved.icon)
+                assertTrue(saved.shopping)
+                assertEquals(listOf("Зал", "Бассейн"), saved.subcategories)
+                assertEquals("3000", report.plans.getValue(saved.id).exact())
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test @Config(qualifiers="ru-rRU-w320dp-h640dp-port-xhdpi")
+    fun categorySheetKeepsActionVisibleAndProtectsDraft() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            host.categoryEditor(Kind.EXPENSE)
+            ui.idleFor(Duration.ofMillis(420))
+            val editor = dialog
+            val form = dialogRoot
+            val name = form.all().filterIsInstance<EditText>().first()
+            name.setText("Тренировки")
+            capture(form, "category-compact", 320, 360)
+            val scroll = form.all().filterIsInstance<ScrollView>().single()
+            val action = checkNotNull(form.find("Создать категорию"))
+            assertTrue(scroll.canScrollVertically(1))
+            val pos = IntArray(2)
+            action.getLocationInWindow(pos)
+            assertTrue(pos[1] >= scroll.height && pos[1] + action.height <= form.height)
+            dialog.cancel()
+            dialogRoot.click("Отмена")
+            assertSame(editor, dialog)
+            assertEquals("Тренировки", name.value)
+            dialogRoot.click("Закрыть")
+            dialogRoot.click("Не сохранять")
+            assertFalse(editor.isShowing)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun nestedIconPickerKeepsShade() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
@@ -4326,7 +4402,7 @@ class ScreensTest {
             val shade=editor.window!!.attributes.dimAmount
             val field=dialogRoot.all().filterIsInstance<EditText>().first()
             val y=field.top
-            dialogRoot.click("Выбрать")
+            dialogRoot.click("Выбрать значок")
             val picker=dialog
             repeat(10) {
                 ui.idleFor(Duration.ofMillis(35))
@@ -4373,10 +4449,12 @@ class ScreensTest {
         root.click("Добавить категорию • Доходы")
         val category = dialogRoot.all().filterIsInstance<EditText>().toList()
         assertNull(dialogRoot.find("Значок «Подарок»"))
+        assertNull(dialogRoot.find("Покупки со списком товаров"))
+        assertNotNull(dialogRoot.find("План доходов на месяц"))
         capture(dialogRoot, "new-category")
         category.first().setText("Бонус")
         category[1].setText("123.000400")
-        dialogRoot.click("Выбрать")
+        dialogRoot.click("Выбрать значок")
         capture(dialogRoot, "icons")
         dialogRoot.click("Значок «Подарок»")
         ui.idleFor(Duration.ofMillis(420))
@@ -4388,7 +4466,7 @@ class ScreensTest {
             dialogRoot.click("Добавить")
         }
         dialogRoot.click("Готово")
-        dialogRoot.click("Сохранить")
+        dialogRoot.click("Создать категорию")
         await { root.find("Бонус") != null }
         assertNotNull(root.find("123.0004 ₽"))
         assertTrue((root.find("Бонус")!!.parent as View).performLongClick())

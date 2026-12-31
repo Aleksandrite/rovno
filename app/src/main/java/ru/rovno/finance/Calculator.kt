@@ -10,18 +10,39 @@ internal class MoneyField(val amount: EditText, val calculator: View)
 
 internal fun MainActivity.moneyInput(parent: LinearLayout, hint: String, initial: String,
                                      top: Int = 6, size: Int = 16, showCurrency: Boolean = false,
-                                     allowZero: Boolean = false): MoneyField {
+                                     allowZero: Boolean = false, finance: Boolean = false): MoneyField {
     val bar = parent.put(row().apply {
-        background = shape(field, 16, stroke)
+        background = if (finance) FinanceStyle.inputBox() else shape(field, 16, stroke)
         setPadding(0, 0, 4.dp, 0)
     }, top = top)
     val amount = bar.put(input(hint, initial, decimal = true).apply {
         background = null
         textSize = size.toFloat()
         if (showCurrency) minimumHeight = 62.dp
+        if (finance) {
+            financeFont(690)
+            setHintTextColor(FinanceStyle.secondary)
+        }
     }, 0, wrap, 1f)
-    if (showCurrency) bar.put(label("₽", 21, muted, true).apply { pad(5, 0) }, wrap)
+    if (showCurrency) bar.put(label("₽", 21, muted, true).apply {
+        pad(5, 0)
+        if (finance) {
+            financeFont(690)
+            setTextColor(ink)
+            // Keep the full field tappable. Move the suffix next to short amounts,
+            // reserving its normal space at the end for long, scrolling numbers.
+            fun updateSuffix() {
+                val value = amount.value
+                visibility = if (value.isBlank()) View.INVISIBLE else View.VISIBLE
+                val end = amount.paddingLeft + amount.paint.measureText(value)
+                translationX = (end - amount.width).coerceAtMost(0f)
+            }
+            amount.watch { updateSuffix() }
+            amount.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateSuffix() }
+        }
+    }, wrap)
     val calculator = bar.put(icon(R.drawable.ic_calculator, blue, 24, 48, description = "Калькулятор").apply {
+        if (finance) setColorFilter(FinanceStyle.accent)
         tap { if (amount.isEnabled) openCalculator(amount, allowZero) }
     }, 48.dp, 48.dp)
     return MoneyField(amount, calculator)

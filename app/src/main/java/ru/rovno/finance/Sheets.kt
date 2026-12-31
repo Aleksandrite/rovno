@@ -13,10 +13,11 @@ import android.view.WindowManager
 import android.widget.*
 
 class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false, private val slideMs:Long=310L,
-            private val groupPanel:Boolean=false) {
+            private val groupPanel:Boolean=false, finance:Boolean=false, overline:View?=null) {
     private var closing=false
     internal var onClosing:(()->Unit)?=null
     internal var dismissAction:(()->Unit)?=null
+    internal var hasUnsavedChanges: (() -> Boolean)? = null
     internal val content:FrameLayout get()=requireNotNull(dialog.findViewById(android.R.id.content))
     private val dialog:Dialog = object:Dialog(host, when {
         fullPage && darkTheme -> android.R.style.Theme_Material_NoActionBar
@@ -43,6 +44,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         when {
             fullPage -> setPadding(15.dp,12.dp,15.dp,16.dp)
             groupPanel -> setPadding(14.dp,0,14.dp,24.dp)
+            finance -> setPadding(20.dp, 0, 20.dp, 12.dp)
             else -> setPadding(20.dp,10.dp,20.dp,24.dp)
         }
         isFocusableInTouchMode = true
@@ -80,22 +82,34 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             }
         }
         if(fullPage) chrome.setBackgroundColor(ChatStyle.header) else {
-            val r=(if(groupPanel) 29 else 24).dp.toFloat()
+            val r=(if(groupPanel) 29 else if(finance) 28 else 24).dp.toFloat()
             val panel=if(groupPanel) ChatStyle.panel(0xff262933.toInt(),0xff171920.toInt(),29,0x1affffff)
-                else shape(surface,24)
+                else if(finance) FinanceStyle.panel().apply {
+                    orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
+                    colors = intArrayOf(0xff252632.toInt(), 0xff1b1c24.toInt(), 0xff191a21.toInt())
+                } else shape(surface,24)
             panel.cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)
             chrome.background=panel
         }
-        chrome.put(View(host).apply { background=shape(if(chat) 0xff585b68.toInt() else 0x557c8baa,4) },
+        chrome.put(View(host).apply { background=shape(if(chat || finance) 0xff585b68.toInt() else 0x557c8baa,4) },
             (if(chat) 39 else 38).dp,4.dp,top=10,align=Gravity.CENTER_HORIZONTAL)
         val head=chrome.put(host.row().apply {
             when {
                 fullPage -> setPadding(15.dp,8.dp,15.dp,14.dp)
                 groupPanel -> setPadding(21.dp,4.dp,16.dp,0)
+                finance -> setPadding(20.dp,12.dp,16.dp,10.dp)
                 else -> pad(18,8)
             }
         })
-        if(subtitle==null) head.put(heading, 0, wrap, 1f)
+        if(finance) {
+            heading.textSize = 22f
+            heading.financeFont(720)
+        }
+        if(overline != null) {
+            val titles = head.put(host.column(), 0, wrap, 1f)
+            titles.put(overline)
+            titles.put(heading, top = 4)
+        } else if(subtitle==null) head.put(heading, 0, wrap, 1f)
         else {
             if(fullPage) head.put(leading,40.dp,40.dp) else head.put(host.icon(R.drawable.ic_forecast_chat,blue,23,40,tint(blue,30)),40.dp,40.dp)
             val titles=head.put(host.column(),0,wrap,1f,left=8)
@@ -103,7 +117,13 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             titles.put(heading)
             titles.put(requireNotNull(subtitleView),top=if(fullPage) 2 else 3)
         }
-        head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { dismissDown() }, if(chat) ChatStyle.control else muted).apply {
+        if(finance) {
+            head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { dismissDown() },
+                0xffd9dbea.toInt(), FinanceStyle.chip).apply {
+                background = android.graphics.drawable.InsetDrawable(background, 4.dp)
+                pad(13)
+            }, 48.dp, 48.dp, left=8)
+        } else head.put(host.roundButton(R.drawable.ic_close, "Закрыть", { dismissDown() }, if(chat) ChatStyle.control else muted).apply {
             if(chat) background=ChatStyle.lens()
         },40.dp,40.dp,left=8)
         if(fullPage) chrome.divider()
@@ -156,6 +176,9 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
                 }
             }
             body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> updateArrow(false) }
+        } else if(finance) {
+            // Reserve the action below the scroll area when the keyboard reduces the window.
+            chrome.put(scroll, fill, wrap, 1f)
         } else chrome.put(scroll)
         pull=SheetPull(chrome,scroll,{
             stopSlide()
@@ -291,6 +314,11 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
 
     private fun dismissDown(speed:Float=0f) {
         if(busy || closing) return
+        if (hasUnsavedChanges?.invoke() == true) {
+            animateTo(0f)
+            host.confirm("Закрыть без сохранения?", "Введённые данные будут потеряны.", "Не сохранять") { close() }
+            return
+        }
         closing=true
         onClosing?.invoke()
         animateTo(chrome.height.toFloat(),speed)
@@ -306,6 +334,17 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
 
     fun action(title: String, danger: Boolean = false, onClick: () -> Unit) =
         body.put(host.button(title, true, danger, onClick), top = 20)
+
+    internal fun financeAction(title: String, onClick: () -> Unit) {
+        chrome.put(host.column().apply { setPadding(20.dp, 10.dp, 20.dp, 26.dp) })
+            .put(host.button(title, true, action = onClick).apply {
+                minimumHeight = 54.dp
+                textSize = 17f
+                financeFont(760)
+                setTextColor(0xff1b1d34.toInt())
+                background = shape(FinanceStyle.accent, 17)
+            })
+    }
 
     fun option(title: String, icon: Int, danger: Boolean = false, onClick: () -> Unit) {
         val option = body.put(host.row().apply {

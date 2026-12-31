@@ -18,6 +18,7 @@ internal object FinanceStyle {
     val peach = 0xffffa999.toInt()
     val chip = 0xff323440.toInt()
     const val border = 0x16ffffff
+    fun inputBox() = shape(0x10ffffff, 16, 0x10ffffff)
     fun panel() = GradientDrawable(GradientDrawable.Orientation.TR_BL,
         intArrayOf(0xff292936.toInt(),0xff20212a.toInt(),0xff1c1d24.toInt())).apply {
         cornerRadius=24.dp.toFloat()
