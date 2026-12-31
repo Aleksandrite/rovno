@@ -55,6 +55,7 @@ class ScreensTest {
             assertNull(dialogRoot.find("Чёрный"))
             capture(dialogRoot, "sub-edit")
             dialogRoot.click("Фиолетовый")
+            capture(dialogRoot, "colored-sub-edit")
             dialogRoot.all().filterIsInstance<EditText>().single().setText("Пятёрочка")
             dialogRoot.click("Сохранить")
             await { dialogRoot === form }
@@ -4394,7 +4395,8 @@ class ScreensTest {
     @Test fun faresAndInitialsInHistoryAndEditor() {
         Ledger(RuntimeEnvironment.getApplication()).use { db ->
             val cat = db.categories().first { it.name == "Продукты" }
-            db.saveCategory(cat.copy(subcategories=listOf("Продукты у дома","Пятёрочка","Ёлка","Магнит","Лента"),customSubs=true))
+            db.saveCategory(cat.copy(subcategories=listOf("Продукты у дома","Пятёрочка","Ёлка","Магнит","Лента"),customSubs=true,
+                letterColors=mapOf("Пятёрочка".subKey() to 6)))
             for ((i, shop) in listOf("Красное Белое", "Магнит", "Лента").withIndex()) {
                 db.saveEntry(Entry(0, cat, (172+i*50).toBigDecimal(), LocalDateTime.now().minusMinutes(15L+i), shop))
             }
@@ -4438,6 +4440,7 @@ class ScreensTest {
         root.click("Пятёрочка")
         await { dialogRootOrNull() != null }
         assertNotNull((dialogRoot.find("Продукты") as TextView).compoundDrawables[0])
+        capture(dialogRoot,"colored-expense-details")
         dialogRoot.click("Закрыть")
         root.click("Настройки")
         await { root.find("Буквы подкатегорий") != null }
@@ -5255,6 +5258,44 @@ class ScreensTest {
         await { root.find("По фильтру") != null }
         assertNotNull(root.find("2 000.45 ₽"))
         controller.pause().stop().destroy()
+    }
+
+    @Test fun coloredInitialStaysInCornerAfterStateChanges() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val category=Category(0,Kind.EXPENSE,"Продукты","fin:cart",
+            letterColors=mapOf("Лента".subKey() to 6))
+        val icon=category.subIcon("Лента",true)
+        assertEquals(6,icon.tone)
+        assertNull(category.subIcon("Лента",false).letter)
+        for(size in listOf(30,38,42,96)) {
+            val colored=icon.drawable(ctx)
+            val plain=icon.copy(tone=0).drawable(ctx)
+            val base=category.subIcon("Лента",false).drawable(ctx)
+            fun render(d:android.graphics.drawable.Drawable,side:Int):Bitmap {
+                d.setBounds(0,0,side,side)
+                d.state=intArrayOf(android.R.attr.state_enabled,android.R.attr.state_pressed)
+                d.state=intArrayOf(android.R.attr.state_enabled)
+                return Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888).also { d.draw(Canvas(it)) }
+            }
+            val art=render(base,size*90/100)
+            val original=render(plain,size)
+            val tinted=render(colored,size)
+            var changed=0
+            var visible=0
+            for(y in 0 until size) for(x in 0 until size) {
+                val pixel=tinted.getPixel(x,y)
+                if(x<size*55/100 || y<size*55/100) {
+                    assertEquals(art.getPixel(x,y),pixel)
+                    if(pixel!=0) visible++
+                }
+                if(pixel!=original.getPixel(x,y)) changed++
+            }
+            assertTrue(visible>size)
+            assertTrue(changed>0)
+            art.recycle()
+            original.recycle()
+            tinted.recycle()
+        }
     }
 
     @Test fun allSubcategoryLetters() {

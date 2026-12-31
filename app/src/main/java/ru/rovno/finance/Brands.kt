@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
 import android.widget.ImageView
 import android.widget.TextView
 
@@ -133,17 +135,51 @@ internal data class SubIcon(val base:Int,val letter:Int?,val tone:Int=0) {
         }
         val glyph = requireNotNull(context.getDrawable(letter)).mutate()
         if (tone > 1) glyph.setTint(pickerTone(tone).letter)
-        return object:LayerDrawable(arrayOf(art,badge,glyph)) {
-            override fun onBoundsChange(bounds:Rect) {
-                val size=minOf(bounds.width(),bounds.height())
-                val x=bounds.centerX()-size/2
-                val y=bounds.centerY()-size/2
-                val inset=size*40/100
-                getDrawable(0).setBounds(x,y,x+size*84/100,y+size*84/100)
-                for(i in 1..2) getDrawable(i).setBounds(x+inset,y+inset,x+size,y+size)
-            }
-        }
+        return CategoryBadge(art,badge,glyph)
     }
+}
+
+// LayerDrawable can reset child bounds on state changes (including a tinted
+// vector). Give the category and its corner badge independent, fixed bounds.
+private class CategoryBadge(
+    private val art:Drawable, private val badge:Drawable, private val glyph:Drawable
+):Drawable() {
+    override fun getIntrinsicWidth()=art.intrinsicWidth
+    override fun getIntrinsicHeight()=art.intrinsicHeight
+
+    override fun onBoundsChange(bounds:Rect) {
+        val size=minOf(bounds.width(),bounds.height())
+        val x=bounds.left+(bounds.width()-size)/2
+        val y=bounds.top+(bounds.height()-size)/2
+        val main=size*90/100
+        val inset=size*55/100
+        art.setBounds(x,y,x+main,y+main)
+        badge.setBounds(x+inset,y+inset,x+size,y+size)
+        glyph.bounds=badge.bounds
+    }
+
+    override fun draw(canvas:Canvas) {
+        art.draw(canvas)
+        badge.draw(canvas)
+        glyph.draw(canvas)
+    }
+
+    override fun setAlpha(alpha:Int) {
+        art.alpha=alpha
+        badge.alpha=alpha
+        glyph.alpha=alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(filter:ColorFilter?) {
+        art.colorFilter=filter
+        badge.colorFilter=filter
+        glyph.colorFilter=filter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun getOpacity()=PixelFormat.TRANSLUCENT
 }
 
 internal fun Category.subIcon(sub:String,enabled:Boolean) =
