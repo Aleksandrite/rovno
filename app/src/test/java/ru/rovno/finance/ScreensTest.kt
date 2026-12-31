@@ -3506,6 +3506,78 @@ class ScreensTest {
         image.recycle()
     }
 
+    @Test @Config(qualifiers = "ru-rRU-w390dp-h860dp-port-xxhdpi-nokeys")
+    fun entryIncomeKeypadAndPresets() {
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val category = db.categories().first { it.name == "Зарплата" }
+            for (value in listOf(15000, 25000, 35000)) db.addPreset(category.id, value.toBigDecimal())
+            db.saveCard(Card(0, "Сбербанк", "6170"), true)
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Зарплата") != null }
+            root.click("Зарплата")
+            val form = dialogRoot
+            assertNull(form.find("Сканировать чек"))
+            assertNull(form.find("Добавить товар"))
+            form.click("Без подкатегории")
+            dialogRoot.click("Аванс")
+            val amount = form.all().filterIsInstance<EditText>().first()
+            form.all().filterIsInstance<EditText>().last().setText("За первую половину декабря")
+            await { form.find("35 000 ₽") != null }
+            assertTrue(amount.requestFocus())
+            for (key in listOf("3", "5", "00", "0")) form.click(key)
+            assertEquals("35 000", amount.value)
+            assertTrue(form.find("35 000 ₽")!!.isSelected)
+            capture(form, "entry-keypad", 390, 860)
+            assertTrue(form.find("00")!!.isShown)
+            form.click("Стереть цифру")
+            form.click(",")
+            form.click("5")
+            assertEquals("3 500,5", amount.value)
+            assertFalse(form.find("35 000 ₽")!!.isSelected)
+            form.click("Готово")
+            assertFalse(form.find("00")!!.isShown)
+            form.click("35 000 ₽")
+            assertEquals("35 000", amount.value)
+            capture(form, "entry-income", 390, 860)
+            form.click("Добавить доход")
+            await { dialogRootOrNull() == null && root.find("35 000 ₽") != null }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test @Config(qualifiers = "ru-rRU-w320dp-h640dp-port-xhdpi-nokeys")
+    fun entryRemovingLastItemRestoresAmount() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click("Покупки")
+            val form = dialogRoot
+            val amount = form.all().filterIsInstance<EditText>().first()
+            amount.setText("1248,50")
+            amount.requestFocus()
+            capture(form, "entry-narrow", 320, 640)
+            form.click("Добавить товар")
+            val fields = dialogRoot.all().filterIsInstance<EditText>().toList()
+            fields[0].setText("Сыр")
+            fields[1].setText("2")
+            fields[2].setText("350")
+            dialogRoot.click("Добавить")
+            assertEquals("700", amount.value)
+            assertFalse(amount.isEnabled)
+            assertFalse(form.find("00")!!.isShown)
+            assertTrue(form.find("Сканировать чек")!!.isShown)
+            form.click("Убрать Сыр")
+            assertTrue(amount.isEnabled)
+            assertEquals("1 248,50", amount.value)
+            assertTrue(form.find("Калькулятор")!!.isShown)
+            assertTrue(form.find("Сканировать чек")!!.isShown)
+            capture(form, "entry-narrow-restored", 320, 640)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun calculatorTransfersOnlyOnDone() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val root = controller.get().findViewById<View>(android.R.id.content)
@@ -4150,7 +4222,7 @@ class ScreensTest {
         dialogRoot.click("Без подкатегории")
         capture(dialogRoot, "stores")
         dialogRoot.click("Пятёрочка")
-        assertNotNull((dialogRoot.find("Продукты") as TextView).compoundDrawables[0])
+        assertEquals(2, (dialogRoot.all().filterIsInstance<FinanceGlass>().single().parent as ViewGroup).childCount)
         dialogRoot.all().filterIsInstance<EditText>().first().setText("287.6")
         capture(dialogRoot, "store-editor")
         dialogRoot.click("Добавить расход")
@@ -4536,7 +4608,7 @@ class ScreensTest {
         await { root.find("Покупки") != null }
         root.click("Покупки")
         assertNotNull(dialogRoot.find("Банк  •• 0123"))
-        dialogRoot.click("＋  Добавить товар")
+        dialogRoot.click("Добавить товар")
         val fields = dialogRoot.all().filterIsInstance<EditText>().toList()
         assertEquals(3, fields.size)
         fields[0].setText("Сыр")
@@ -5004,6 +5076,43 @@ class ScreensTest {
         capture(panel,"initials",360,430)
     }
 
+    @Test fun entryFareKeepsRouteAndSwappedDirection() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Ledger(ctx).use { db ->
+            db.saveCategory(db.categories().single { it.name == "Транспорт" }.copy(name = "Проезд"))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Проезд") != null }
+            root.click("Проезд")
+            val form = dialogRoot
+            assertNotNull(form.find("Номер маршрута"))
+            assertNotNull(form.find("Направление"))
+            form.click("Без подкатегории")
+            dialogRoot.click("Автобусы")
+            val inputs = form.all().filterIsInstance<EditText>().toList()
+            inputs.first().setText("65")
+            inputs.single { it.hint == "Например, 284Б" }.setText("284Б")
+            form.click("Город")
+            dialogRoot.click("Саратов")
+            form.click("Куда")
+            dialogRoot.click("Энгельс")
+            form.click("Поменять города местами")
+            capture(form, "entry-fare", 390, 860)
+            form.click("Добавить расход")
+            await { dialogRootOrNull() == null }
+            val saved = Ledger(ctx).use { it.historyPage().entries.single() }
+            assertEquals(Trip("284Б", "Энгельс", "Саратов"), saved.trip)
+            host.entryEditor(saved.category, saved)
+            val edit = dialogRoot
+            assertEquals("284Б", edit.all().filterIsInstance<EditText>().single { it.hint == "Например, 284Б" }.value)
+            assertNotNull(edit.find("Энгельс"))
+            assertNotNull(edit.find("Саратов"))
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun travelEditorCitiesAndRestaurantAliases() {
         val ctx = RuntimeEnvironment.getApplication()
         Ledger(ctx).use { db ->
@@ -5022,8 +5131,7 @@ class ScreensTest {
         dialogRoot.all().filterIsInstance<EditText>().single().setText("Rostics")
         dialogRoot.click("Добавить")
         await { dialogRoot.find("Кофе и рестораны")!=null }
-        val title = dialogRoot.find("Кофе и рестораны") as TextView
-        assertNotNull(title.compoundDrawables[0])
+        assertEquals(2, (dialogRoot.all().filterIsInstance<FinanceGlass>().single().parent as ViewGroup).childCount)
         dialogRoot.click("Закрыть")
         root.click("Поездки")
         val form=dialogRoot

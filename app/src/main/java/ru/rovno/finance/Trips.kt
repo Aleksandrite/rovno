@@ -2,7 +2,6 @@ package ru.rovno.finance
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import android.view.View
 import android.widget.LinearLayout
 
 internal val transports = listOf("Автобусы","Маршрутки","Троллейбусы")
@@ -56,34 +55,53 @@ internal class TripEditor(private val host: MainActivity, body: LinearLayout, ol
     private var from = old?.from.orEmpty()
     private var to = old?.to.orEmpty()
     private var cities = listOf("Энгельс","Саратов")
-    private val start = host.picker("", R.drawable.ic_location) { pick(true) }
-    private val end = host.picker("", R.drawable.ic_location) { pick(false) }
+    private fun cityButton(first: Boolean) =
+        host.label("", 15, align = android.view.Gravity.CENTER).financeFont(630).apply {
+            background = FinanceStyle.inputBox()
+            minimumHeight = 48.dp
+            pad(6, 8)
+            tap { pick(first) }
+        }
+
+    private val start = cityButton(true)
+    private val end = cityButton(false)
 
     init {
-        body.put(host.label("Номер маршрута",14,muted,true),top=14)
-        body.put(number,top=6)
-        body.put(host.label("Направление",14,muted,true),top=14)
-        val route = body.put(host.row(),top=6)
-        for ((box,label) in listOf(start,end)) {
-            box.pad(7,8)
-            label.textSize=14f
-            (label.layoutParams as LinearLayout.LayoutParams).leftMargin=4.dp
-            box.getChildAt(0).visibility=View.GONE
-        }
-        route.put(start.first,0,wrap,1f)
-        route.put(host.label("→",21,blue,true,android.view.Gravity.CENTER).apply {
+        val group = host.entryGroup(body, top = 12)
+        val route = host.entryLine(group, R.drawable.ic_bus, "Номер маршрута")
+        route.put(number.financeFont(630).apply {
+            background = null
+            setHorizontallyScrolling(false)
+            maxLines = 3
+            textSize = host.entryTextSize.toFloat()
+            gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+            pad(3, 6)
+            setHintTextColor(FinanceStyle.secondary)
+        }, 0, wrap, 1f, left = 8)
+        host.entryLine(group, R.drawable.ic_location, "Направление").minimumHeight = 45.dp
+        val citiesRow = group.put(host.row())
+        citiesRow.put(start, 0, wrap, 1f)
+        citiesRow.put(host.label("⇄", 23, FinanceStyle.accent, true, android.view.Gravity.CENTER).apply {
             contentDescription = "Поменять города местами"
-            tap { if (to.isNotEmpty() && from.isNotEmpty()) { val city=from; from=to; to=city; render() } }
-        },42.dp,46.dp)
-        route.put(end.first,0,wrap,1f)
-        body.put(host.label("Для поездки по городу укажите только первый город.",13,muted),top=6)
+            tap {
+                if (to.isNotEmpty() && from.isNotEmpty()) {
+                    val city = from
+                    from = to
+                    to = city
+                    render()
+                }
+            }
+        }, 48.dp, 48.dp)
+        citiesRow.put(end, 0, wrap, 1f)
+        group.put(host.label("Для поездки по городу укажите только первый город.", 13, FinanceStyle.secondary)
+            .financeFont(520).apply { pad(0, 12) })
         host.query({ tripCities() }) { cities=it }
         render()
     }
 
     private fun render() {
-        start.second.text=from.ifEmpty { "Город" }
-        end.second.text=to.ifEmpty { "Куда" }
+        start.text=from.ifEmpty { "Город" }
+        end.text=to.ifEmpty { "Куда" }
     }
 
     private fun pick(first: Boolean) {

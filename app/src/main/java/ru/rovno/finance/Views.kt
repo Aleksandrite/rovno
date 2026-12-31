@@ -185,6 +185,7 @@ val Category.hue get() = palette[((id - 1).coerceAtLeast(0) % palette.size).toIn
 
 enum class BalanceStyle { BLACK, SILVER, GRAPHITE }
 class BalancePanel @JvmOverloads constructor(context: Context, val style: BalanceStyle = BalanceStyle.GRAPHITE, private val finance:Boolean=false) : LinearLayout(context) {
+    internal var waveColor = 0x1bcdadff
     private val lines = Path()
     private val edgeClip = Path()
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeWidth=1.dp.toFloat(); color=if(darkTheme) 0x22ffffff else stroke }
@@ -217,7 +218,7 @@ class BalancePanel @JvmOverloads constructor(context: Context, val style: Balanc
             paint.style=Paint.Style.STROKE
             edgeClip.reset()
             edgeClip.addRoundRect(0f,0f,w.toFloat(),h.toFloat(),25.dp.toFloat(),25.dp.toFloat(),Path.Direction.CW)
-            paint.color=0x1bcdadff
+            paint.color=waveColor
             paint.strokeWidth=w*.58f/210f*.75f
             fun x(v:Int) = w*(.42f+.58f*v/210f)
             fun y(v:Int) = h*v/190f

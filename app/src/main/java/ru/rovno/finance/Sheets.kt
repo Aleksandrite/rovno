@@ -106,6 +106,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             heading.financeFont(720)
         }
         if(overline != null) {
+            head.put(leading, wrap, wrap)
             val titles = head.put(host.column(), 0, wrap, 1f)
             titles.put(overline)
             titles.put(heading, top = 4)
@@ -335,15 +336,18 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     fun action(title: String, danger: Boolean = false, onClick: () -> Unit) =
         body.put(host.button(title, true, danger, onClick), top = 20)
 
-    internal fun financeAction(title: String, onClick: () -> Unit) {
-        chrome.put(host.column().apply { setPadding(20.dp, 10.dp, 20.dp, 26.dp) })
-            .put(host.button(title, true, action = onClick).apply {
-                minimumHeight = 54.dp
-                textSize = 17f
-                financeFont(760)
-                setTextColor(0xff1b1d34.toInt())
-                background = shape(FinanceStyle.accent, 17)
-            })
+    internal fun financeAction(title: String, keypad: View? = null, onClick: () -> Unit) {
+        val footer = chrome.put(host.column().apply { setPadding(20.dp, 10.dp, 20.dp, 26.dp) })
+        footer.put(host.button(title, true, action = onClick).apply {
+            minimumHeight = 54.dp
+            textSize = 17f
+            financeFont(760)
+            setTextColor(0xff1b1d34.toInt())
+            background = shape(FinanceStyle.accent, 17)
+        })
+        if (keypad != null) {
+            chrome.put(keypad)
+        }
     }
 
     fun option(title: String, icon: Int, danger: Boolean = false, onClick: () -> Unit) {

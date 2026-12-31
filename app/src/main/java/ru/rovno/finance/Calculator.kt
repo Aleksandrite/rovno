@@ -29,16 +29,7 @@ internal fun MainActivity.moneyInput(parent: LinearLayout, hint: String, initial
         if (finance) {
             financeFont(690)
             setTextColor(ink)
-            // Keep the full field tappable. Move the suffix next to short amounts,
-            // reserving its normal space at the end for long, scrolling numbers.
-            fun updateSuffix() {
-                val value = amount.value
-                visibility = if (value.isBlank()) View.INVISIBLE else View.VISIBLE
-                val end = amount.paddingLeft + amount.paint.measureText(value)
-                translationX = (end - amount.width).coerceAtMost(0f)
-            }
-            amount.watch { updateSuffix() }
-            amount.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateSuffix() }
+            followAmount(amount)
         }
     }, wrap)
     val calculator = bar.put(icon(R.drawable.ic_calculator, blue, 24, 48, description = "Калькулятор").apply {
@@ -48,7 +39,21 @@ internal fun MainActivity.moneyInput(parent: LinearLayout, hint: String, initial
     return MoneyField(amount, calculator)
 }
 
-private fun MainActivity.openCalculator(target: EditText, allowZero: Boolean) {
+internal fun android.widget.TextView.followAmount(amount: EditText) {
+    // Keep the full field tappable. Move the suffix next to short amounts,
+    // reserving its normal space at the end for long, scrolling numbers.
+    fun updateSuffix() {
+        val value = amount.value
+        visibility = if (value.isBlank()) View.INVISIBLE else View.VISIBLE
+        val end = amount.paddingLeft + amount.paint.measureText(value)
+        translationX = (end - amount.width).coerceAtMost(0f)
+    }
+    amount.watch { updateSuffix() }
+    amount.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateSuffix() }
+    updateSuffix()
+}
+
+internal fun MainActivity.openCalculator(target: EditText, allowZero: Boolean) {
     getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(target.windowToken, 0)
     target.clearFocus()
     val calc = AmountCalculation(target.value)

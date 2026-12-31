@@ -1,6 +1,7 @@
 package ru.rovno.finance
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -40,6 +41,21 @@ internal fun <T:TextView> T.financeFont(weight:Int=600):T = apply {
 
 internal fun Context.financeButton(id:Int, description:String, click:()->Unit) =
     roundButton(id,description,click,FinanceStyle.accent,FinanceStyle.chip)
+
+internal fun MainActivity.financeSwitch(title: String, enabled: Boolean) = toggle(title, enabled).financeFont(550).apply {
+    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+    val trackColors = ColorStateList(states, intArrayOf(FinanceStyle.accent, 0xff535563.toInt()))
+    trackDrawable = shape(0, 13).apply {
+        setSize(43.dp, 25.dp)
+        color = trackColors
+    }
+    thumbDrawable = shape(0, 13).apply {
+        setSize(25.dp, 25.dp)
+        color = ColorStateList(states, intArrayOf(0xff26273c.toInt(), 0xffeef0fa.toInt()))
+        setStroke(3.dp, trackColors)
+    }
+    switchMinWidth = 43.dp
+}
 
 /** Four stops preserve the highlights, body, shadow and reflected light of the original artwork. */
 internal data class GlassTone(val light:Int, val body:Int, val shadow:Int, val reflection:Int) {

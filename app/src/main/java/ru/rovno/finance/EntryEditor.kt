@@ -20,49 +20,50 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         return
     }
     val kind = category.kind
-    val sheet = Sheet(this, category.name)
+    val sheet = entrySheet(category, original != null)
     var occurred = original?.time ?: LocalDateTime.now().withNano(0)
     var card = original?.card ?: preferences.defaultCard?.label.orEmpty()
     var sub = original?.subcategory.orEmpty()
     val products = original?.products?.toMutableList() ?: mutableListOf()
 
-    sheet.body.put(label(if (original == null) kind.singular else "Изменить операцию",
-        15, kind.color, true))
-    val money = moneyInput(sheet.body, "Сумма", original?.amount?.exact().orEmpty(),
-        top = 10, size = 25, showCurrency = true)
+    val money = EntryAmount(this, sheet, category, original?.amount?.exact().orEmpty())
     val amount = money.amount
-    val shortcuts = sheet.body.put(amountShortcuts(category, amount), top = 8)
-
     var refreshProducts: () -> Unit = {}
     if (kind == Kind.EXPENSE || products.isNotEmpty()) {
-        val tools = sheet.body.put(row(), top = 10)
-        val add = button("＋  Добавить товар") {}.apply {
-            textSize = 14f
-            pad(6, 8)
-        }
-        val lines = sheet.body.put(column())
-        val manualAmount = if (products.isEmpty()) amount.value else ""
-        var lastManual = manualAmount
+        val tools = sheet.body.put(row(), top = 12)
+        val count = tools.put(label("", 16).financeFont(690), 0, wrap, 1f)
+        val scan = tools.put(entryTool("Сканировать чек", R.drawable.ic_scan), 0, wrap, 1.08f)
+        val add = tools.put(entryTool("Добавить товар", R.drawable.ic_add), 0, wrap, 1f, left = 8)
+        val addBackground = add.background
+        val lines = entryGroup(sheet.body, top = 6)
+        var lastManual = if (products.isEmpty()) amount.value else ""
         fun renderProducts() {
-            add.visibility = if (category.isStore() || products.isNotEmpty()) View.VISIBLE else View.GONE
-            shortcuts.visibility = if (products.isEmpty()) View.VISIBLE else View.GONE
-            money.calculator.visibility = shortcuts.visibility
-            if (products.isNotEmpty()) {
-                if (amount.isEnabled) lastManual = amount.value
-                amount.isEnabled = false
+            val hasItems = products.isNotEmpty()
+            count.visibility = if (hasItems) View.VISIBLE else View.GONE
+            count.text = "Товары  ·  ${products.size}"
+            scan.visibility = if (!hasItems && kind == Kind.EXPENSE) View.VISIBLE else View.GONE
+            add.visibility = if (category.isStore() || hasItems) View.VISIBLE else View.GONE
+            add.background = if (hasItems) null else addBackground
+            tools.visibility = if (kind == Kind.EXPENSE || hasItems) View.VISIBLE else View.GONE
+            lines.visibility = count.visibility
+            val wasManual = amount.isEnabled
+            if (hasItems && wasManual) lastManual = amount.value
+            money.showTotal(hasItems, kind == Kind.EXPENSE)
+            if (hasItems) {
                 amount.setText(products.sumOf { it.cost }.exact())
-                amount.setTextColor(ink)
                 amount.error = null
-            } else {
-                if (!amount.isEnabled) amount.setText(lastManual)
-                amount.isEnabled = true
+            } else if (!wasManual) {
+                amount.setText(lastManual)
+                amount.setSelection(amount.length())
             }
             lines.removeAllViews()
-            if (products.isNotEmpty()) lines.put(label("Сумма рассчитана по товарам", 13, muted), top = 8)
             val hints = mutableListOf<TextView>()
             products.forEachIndexed { index, item ->
-                val row = lines.put(row(), top = 8)
-                row.put(productIcon(ProductKind.identify(item.name)), 32.dp, 32.dp).apply {
+                if (index > 0) lines.divider().setBackgroundColor(FinanceStyle.border)
+                val row = lines.put(row().apply { minimumHeight = 60.dp })
+                row.put(productIcon(ProductKind.identify(item.name)), 38.dp, 38.dp).apply {
+                    background = shape(0x18ffffff, 10, 0x26ffffff)
+                    pad(5)
                     tap { openPrice(item.name) }
                     contentDescription = "История цен · ${item.name}"
                 }
@@ -75,20 +76,23 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
                         }
                     }
                 }, 0, wrap, 1f, left = 6)
-                details.put(label(item.name, 15, ink, true))
+                details.put(label(item.name, 15).financeFont(620))
                 val info = "${item.quantity.exact()} × ${item.price.rubles()}" +
                     if (item.receiptCost != null) " · по чеку" else ""
-                details.put(label(info, 13, muted), top = 4)
+                details.put(label(info, 13, FinanceStyle.secondary).financeFont(540), top = 3)
                 hints.add(details.put(label("", 13).apply { visibility = View.GONE }, top = 4))
-                row.put(figure(item.cost.rubles(), 15, ink, Gravity.END), 0, wrap, 0.7f, left = 5)
-                row.put(roundButton(R.drawable.ic_close, "Убрать ${item.name}", {
+                row.put(figure(item.cost.rubles(), 15, ink, Gravity.END).financeFont(660),
+                    0, wrap, 0.7f, left = 5)
+                row.put(icon(R.drawable.ic_close, FinanceStyle.secondary, 17, 40,
+                    description = "Убрать ${item.name}"), 40.dp, 44.dp).tap {
                     products.removeAt(index)
                     renderProducts()
-                }, muted), 40.dp, 40.dp, left = 6)
+                }
             }
             priceHints(products.toList(), hints, original?.id ?: 0L, occurred)
         }
-        if (kind == Kind.EXPENSE) tools.put(button("Сканировать чек") {
+        fun scanReceipt() {
+            amount.clearFocus()
             receipts.start { result ->
                 if (!sheet.showing) return@start
                 fun load() {
@@ -104,13 +108,12 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
                 if (products.isEmpty()) load()
                 else confirm("Заменить товары?", "Текущий список будет заменён данными чека.", "Заменить") { load() }
             }
-        }.apply {
-            textSize = 14f
-            pad(6, 8)
-            background = shape(tint(blue, 28), 15, tint(blue, 58))
-        }, 0, wrap, 1f)
-        tools.put(add, 0, wrap, 1f, left = if (kind == Kind.EXPENSE) 8 else 0)
-        add.setOnClickListener {
+        }
+        if (kind == Kind.EXPENSE) {
+            scan.tap(::scanReceipt)
+            money.rescan.tap(::scanReceipt)
+        }
+        add.tap {
             productEditor(null) {
                 products.add(it)
                 renderProducts()
@@ -119,29 +122,26 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         refreshProducts = ::renderProducts
         renderProducts()
     }
-    sheet.caption("Подкатегория")
+    val trip = if (category.isTravel() || original?.trip != null) TripEditor(this, sheet.body, original?.trip) else null
+    val details = entryGroup(sheet.body)
     lateinit var subLabel: TextView
     fun selectSub(value: String) {
         sub = value
         subLabel.text = sub.ifBlank { "Без подкатегории" }
-        sheet.heading.showCategory(category, sub, preferences.storeIcons, true)
+        sheet.entryInitial(category.initial(sub, preferences.storeIcons))
     }
     var optionsCategory = category
-    val subPicker = picker(sub.ifEmpty { "Без подкатегории" }, R.drawable.ic_grid) {
+    subLabel = entryPicker(details, R.drawable.ic_grid, "Подкатегория", sub.ifEmpty { "Без подкатегории" }) {
         pickSub(optionsCategory,sub) { edited,value ->
             optionsCategory=edited
             selectSub(value)
         }
     }
-    subLabel = subPicker.second
     selectSub(sub)
-    sheet.body.put(subPicker.first, top = 6)
-    val trip = if (category.isTravel() || original?.trip != null) TripEditor(this, sheet.body, original?.trip) else null
 
-    sheet.caption("Карта")
     lateinit var cardLabel: TextView
     val cardOptions = preferences.cards.map { it.label }.toMutableList()
-    val cardPicker = picker(card.ifEmpty { "Без карты" }, R.drawable.ic_card) {
+    cardLabel = entryPicker(details, R.drawable.ic_card, "Карта", card.ifEmpty { "Без карты" }) {
         val labels = (cardOptions + card).filter(String::isNotBlank).distinct()
         val titles = listOf("Без карты") + labels + "Добавить карту"
         choose("Карта операции", titles, labels.indexOf(card) + 1, leading = { i ->
@@ -159,44 +159,41 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             }
         }
     }
-    cardLabel = cardPicker.second
-    sheet.body.put(cardPicker.first, top = 6)
 
-    sheet.caption("Дата и время")
-    val whenRow = sheet.body.put(row(), top = 6)
-    lateinit var dateLabel: TextView
-    lateinit var timeLabel: TextView
-    val date = picker(occurred.toLocalDate().label(), R.drawable.ic_date) {
+    val whenRow = entryLine(details, R.drawable.ic_date, "Дата и время")
+    val dateLabel = whenRow.put(label(occurred.toLocalDate().label(), entryTextSize,
+        align = Gravity.END or Gravity.CENTER_VERTICAL).financeFont(630), 0, wrap, 1f, left = 4)
+    whenRow.tap {
         DatePickerDialog(this, { _, y, m, d ->
             occurred = LocalDateTime.of(java.time.LocalDate.of(y, m + 1, d), occurred.toLocalTime())
             refreshProducts()
             dateLabel.text = occurred.toLocalDate().label()
         }, occurred.year, occurred.monthValue - 1, occurred.dayOfMonth).also { showPicker(it) }
     }
-    dateLabel = date.second
-    whenRow.put(date.first, 0, wrap, 1.3f)
-    val time = picker(occurred.format(clockFormat), R.drawable.ic_time) {
+    whenRow.put(label("·", 15, FinanceStyle.secondary), wrap, left = 5)
+    val timeLabel = whenRow.put(label(occurred.format(clockFormat), entryTextSize,
+        align = Gravity.CENTER).financeFont(630), wrap, 48.dp, left = 5)
+    whenRow.put(icon(R.drawable.ic_next, FinanceStyle.secondary, 16), 16.dp, 16.dp, left = 6)
+    timeLabel.tap {
         TimePickerDialog(this, { _, hour, minute ->
             occurred = occurred.withHour(hour).withMinute(minute).withSecond(0)
             refreshProducts()
             timeLabel.text = occurred.format(clockFormat)
         }, occurred.hour, occurred.minute, true).also { showPicker(it) }
     }
-    timeLabel = time.second
-    whenRow.put(time.first, 0, wrap, 1f, left = 8)
-    sheet.caption("Комментарий")
-    val note = sheet.body.put(input("Необязательно", original?.comment.orEmpty(), lines = 4), top = 6)
     val location = if (original == null && kind == Kind.EXPENSE && preferences.expenseLocations)
-        ExpenseLocation(this, sheet) else null
+        ExpenseLocation(this, sheet, details) else null
     val keepLocation = original?.geotag?.let {
         showGeotag(sheet, it) { sub }
-        sheet.body.put(toggle("Сохранить геометку", true), top = 4)
+        sheet.body.put(financeSwitch("Сохранить геометку", true), top = 4)
     }
-    sheet.action(if (original == null) "Добавить " + kind.singular.lowercase(russian) else "Сохранить") {
+    val note = entryComment(sheet.body, original?.comment.orEmpty())
+    val action = if (original == null) "Добавить " + kind.singular.lowercase(russian) else "Сохранить"
+    sheet.financeAction(action, money.keypad) {
         val parsed = parseAmount(amount.value)
         if (parsed == null) {
             amount.invalid("Введите сумму больше нуля")
-            return@action
+            return@financeAction
         }
         val model = Entry(original?.id ?: 0L, category, parsed, occurred, sub, note.value, card, products.toList(),
             trip = trip?.read())

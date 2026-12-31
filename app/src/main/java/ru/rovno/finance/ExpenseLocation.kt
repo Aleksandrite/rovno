@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.LinearLayout
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -34,7 +35,7 @@ internal fun MainActivity.showGeotag(sheet: Sheet, point: Geotag, sub: () -> Str
 }
 
 /** A short foreground search owned by a single new expense, never by the history list. */
-internal class ExpenseLocation(private val host: MainActivity, private val editor: Sheet) {
+internal class ExpenseLocation(private val host: MainActivity, private val editor: Sheet, parent: LinearLayout) {
     companion object {
         const val REQUEST = 704
         private const val ASKED = "expense_location_asked"
@@ -43,14 +44,12 @@ internal class ExpenseLocation(private val host: MainActivity, private val edito
     private val probe = LocationProbe(host)
     private val timer = Handler(Looper.getMainLooper())
     private val permissions = host.getPreferences(Context.MODE_PRIVATE)
-    private val line = editor.body.put(host.row().apply {
-        background = shape(field, 15)
-        setPadding(12.dp, 4.dp, 8.dp, 4.dp)
-    }, top = 14)
-    private val pin = line.put(host.icon(R.drawable.ic_location, blue, 22), 22.dp, 22.dp)
-    private val info = line.put(host.column().apply { minimumHeight = 48.dp; pad(8, 5) }, 0, wrap, 1f)
-    private val status = host.label("", 13, muted)
-    private val toggle = line.put(host.toggle("", true).apply {
+    init { parent.divider().setBackgroundColor(FinanceStyle.border) }
+    private val line = parent.put(host.row().apply { minimumHeight = 63.dp })
+    private val pin = line.put(host.icon(R.drawable.ic_location, FinanceStyle.accent, 21), 21.dp, 21.dp)
+    private val info = line.put(host.column().apply { pad(0, 7) }, 0, wrap, 1f, left = 10)
+    private val status = host.label("", 12, FinanceStyle.secondary).financeFont(540)
+    private val toggle = line.put(host.financeSwitch("", true).apply {
         contentDescription = "Прикрепить геометку"
     }, wrap)
     private var foreground = false
@@ -59,7 +58,7 @@ internal class ExpenseLocation(private val host: MainActivity, private val edito
     private var onSave: ((Geotag?) -> Unit)? = null
 
     init {
-        info.put(host.label("Геометка", 15, ink, true))
+        info.put(host.label("Геометка", 15, 0xffd2d3e2.toInt()).financeFont(550))
         info.put(status, top = 3)
         toggle.setOnCheckedChangeListener { _, _ -> refresh() }
         editor.onDismiss {
@@ -97,7 +96,7 @@ internal class ExpenseLocation(private val host: MainActivity, private val edito
     private fun explain(text: String, color: Int = muted, action: (() -> Unit)? = null) {
         status.text = text
         status.setTextColor(color)
-        pin.setColorFilter(if (toggle.isChecked) blue else muted)
+        pin.setColorFilter(if (toggle.isChecked) FinanceStyle.accent else muted)
         if (action == null) {
             info.setOnClickListener(null)
             info.isClickable = false
@@ -119,7 +118,7 @@ internal class ExpenseLocation(private val host: MainActivity, private val edito
     }
 
     private fun permissionHint() {
-        explain("Разрешить доступ к геопозиции", blue) {
+        explain("Разрешить доступ к геопозиции", FinanceStyle.accent) {
             if (host.shouldShowRequestPermissionRationale(ACCESS_COARSE_LOCATION)) request()
             else settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${host.packageName}")))
         }
@@ -130,7 +129,7 @@ internal class ExpenseLocation(private val host: MainActivity, private val edito
         if (!foreground || !editor.showing) return
         when {
             !toggle.isChecked -> explain("Без геометки")
-            !probe.enabled -> explain("Включить геолокацию на телефоне", blue) {
+            !probe.enabled -> explain("Включить геолокацию на телефоне", FinanceStyle.accent) {
                 settings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             }
             !probe.permitted -> {

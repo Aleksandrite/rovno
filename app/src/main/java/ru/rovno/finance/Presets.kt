@@ -17,13 +17,27 @@ internal fun MainActivity.amountShortcuts(category: Category, amount: EditText):
         amount.setSelection(amount.length())
         amount.error = null
     }
+    val chips = mutableListOf<Pair<BigDecimal, android.widget.TextView>>()
+    val color = category.kind.entryTint
+    fun highlight() {
+        val selected = parseAmount(amount.value)
+        for ((value, chip) in chips) {
+            val active = selected?.compareTo(value) == 0
+            if (chip.background != null && chip.isSelected == active) continue
+            chip.isSelected = active
+            chip.setTextColor(if (active) color else 0xffebecf6.toInt())
+            chip.background = if (active) shape(tint(color, 24), 14, tint(color, 92))
+                else shape(0xff3a3b48.toInt(), 14, 0x0affffff)
+        }
+    }
+    amount.watch { highlight() }
     fun render(items: List<BigDecimal>) {
         strip.removeAllViews()
+        chips.clear()
         for (value in items) {
-            val chip = label(value.rubles(), 15, blue, true, Gravity.CENTER).apply {
-                background = shape(field, 16, stroke)
-                minimumWidth = 68.dp
-                pad(15, 8)
+            val chip = label(value.rubles(), 14, align = Gravity.CENTER).financeFont(630).apply {
+                minimumWidth = ((resources.configuration.screenWidthDp - 136) / 3).coerceIn(68, 96).dp
+                pad(10, 4)
                 tap { select(value) }
                 setOnLongClickListener {
                     confirm("Убрать ${value.rubles()}?", "Сумма исчезнет из быстрых вариантов категории «${category.name}».", "Убрать") {
@@ -32,10 +46,16 @@ internal fun MainActivity.amountShortcuts(category: Category, amount: EditText):
                     true
                 }
             }
-            strip.put(chip, wrap, 44.dp, left = if (strip.childCount == 0) 0 else 8)
+            chips += value to chip
+            strip.put(chip, wrap, 44.dp, left = if (strip.childCount == 0) 0 else 7)
         }
-        strip.put(icon(R.drawable.ic_add, blue, 22, 44, description = "Добавить быструю сумму").apply {
-            background = shape(tint(blue, 28), 16, tint(blue, 68))
+        highlight()
+        val add = if (items.isEmpty()) {
+            label("Добавить быструю сумму", 14, FinanceStyle.accent, align = Gravity.CENTER)
+                .financeFont(630).apply { pad(14, 0) }
+        } else icon(R.drawable.ic_add, FinanceStyle.accent, 21, 44, description = "Добавить быструю сумму")
+        strip.put(add.apply {
+            background = shape(0x15c0c6ff, 14, 0x22c0c6ff)
             tap {
                 val sheet = Sheet(this@amountShortcuts, "Быстрая сумма")
                 sheet.caption(category.name + ", ₽")
@@ -56,7 +76,7 @@ internal fun MainActivity.amountShortcuts(category: Category, amount: EditText):
                 }
                 sheet.show()
             }
-        }, 44.dp, 44.dp, left = if (items.isEmpty()) 0 else 8)
+        }, if (items.isEmpty()) wrap else 44.dp, 44.dp, left = if (items.isEmpty()) 0 else 7)
     }
     query({ presets(category.id) }) { render(it) }
     return scroll

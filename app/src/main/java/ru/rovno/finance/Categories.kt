@@ -1,6 +1,5 @@
 package ru.rovno.finance
 
-import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -98,20 +97,7 @@ private fun MainActivity.categoryShopping(parent: LinearLayout, enabled: Boolean
     parent.divider().setBackgroundColor(FinanceStyle.border)
     val bar = parent.put(row().apply { minimumHeight = 68.dp })
     bar.put(icon(R.drawable.ic_basket, FinanceStyle.accent, 22), 22.dp, 22.dp)
-    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-    val trackColors = ColorStateList(states, intArrayOf(FinanceStyle.accent, 0xff535563.toInt()))
-    val toggle = bar.put(toggle("Покупки со списком товаров", enabled).financeFont(550).apply {
-        trackDrawable = shape(0, 13).apply {
-            setSize(43.dp, 25.dp)
-            color = trackColors
-        }
-        thumbDrawable = shape(0, 13).apply {
-            setSize(25.dp, 25.dp)
-            color = ColorStateList(states, intArrayOf(0xff26273c.toInt(), 0xffeef0fa.toInt()))
-            setStroke(3.dp, trackColors)
-        }
-        switchMinWidth = 43.dp
-    }, 0, wrap, 1f, left = 12)
+    val toggle = bar.put(financeSwitch("Покупки со списком товаров", enabled), 0, wrap, 1f, left = 12)
     bar.setOnClickListener { toggle.performClick() }
     bar.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     return toggle
