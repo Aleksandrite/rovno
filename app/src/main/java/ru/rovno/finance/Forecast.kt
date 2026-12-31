@@ -113,8 +113,8 @@ internal data class Forecast(
         else -> requireNotNull(remainingLimit).daily(days).min(cashCeiling)
     }
 
-    // Use the opening balance on the activation day. Its debits will enter the
-    // carry in full tomorrow, even if they were logged before the limit was set.
+    // Include all activation-day debits in tomorrow's calculation, even if
+    // they were logged before the limit was set.
     fun openingRate():BigDecimal {
         return copy(planStart=null,planRate=null,spent=spent-spentToday,balance=balance+spentToday).dailyGuide
     }
@@ -129,15 +129,22 @@ internal data class Forecast(
         val debits=expensesByDay.filterKeys { it>=start && it<today }.values.sumOf { it }
         rate*ChronoUnit.DAYS.between(start,today).toBigDecimal()-debits
     }
+    // Keep savings in full. Round a negative share towards minus infinity
+    // so the resulting daily amount never rounds up by a kopeck.
+    val carriedRate:BigDecimal? by lazy {
+        val delta=carry ?: return@lazy null
+        val adjustment=if(delta.signum()<0) delta.divide(days.toBigDecimal(),2,RoundingMode.FLOOR) else delta
+        requireNotNull(planRate)+adjustment
+    }
     val dailyGuide:BigDecimal by lazy {
         if(!canShowGuide) return@lazy BigDecimal.ZERO
         // Cap the result after today's debits, even for custom daily methods.
         if(exhausted) return@lazy customLimit(0,defaultGuide,defaultGuide)
         if(simpleBudget) return@lazy left.daily(days)
-        val delta=carry
+        val carried=carriedRate
         when {
-            delta!=null -> {
-                val total=(requireNotNull(planRate)+delta).max(BigDecimal.ZERO)
+            carried!=null -> {
+                val total=carried.max(BigDecimal.ZERO)
                 (if(planOnly) total else total.min(cashCeiling)).min(requireNotNull(remainingLimit))
             }
             planning -> requireNotNull(baseRate).let {

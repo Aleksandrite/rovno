@@ -103,16 +103,25 @@ internal fun Forecast.reserveSummary(hidden:Boolean):String {
     return if(explanation!=null) "$summary\n$explanation" else Chat.summary(summary,dailyGuide.chatRubles())
 }
 
+internal fun Forecast.carryFormula():String? {
+    val total=carriedRate ?: return null
+    val rate=requireNotNull(planRate)
+    val delta=total-rate
+    if(delta.signum()>=0) return "${rate.limitText()} + ${delta.limitText()} = ${total.limitText()}"
+    fun BigDecimal.number()=groupedDigits(exact()).replace('.',',')
+    return "${rate.number()} − ${delta.abs().number()} = ${total.limitText().replace('.',',')}"
+}
+
 // Explain the two ceilings with the same amounts used by the card and the sheet.
 internal fun Forecast.carryExplanation(mode:SpendingMode):String? {
     val delta=carry ?: return null
-    val rate=planRate ?: return null
     val advice=allowance(mode) ?: return null
-    val sign=if(delta.signum()<0) "−" else "+"
-    val raw=rate+delta
-    val transfer="С учётом переноса: ${rate.limitText()} $sign ${delta.abs().limitText()}"
-    val guide=if(raw.compareTo(dailyGuide)==0) "$transfer = ${dailyGuide.limitText()}."
-        else "$transfer. С учётом баланса и лимита доступно ${dailyGuide.limitText()}."
+    val intro=if(delta.signum()<0)
+        "Перерасход ${delta.abs().limitText().replace('.',',')} разделён на ${days.daysText()}"
+        else "С учётом переноса"
+    val transfer="$intro: ${carryFormula()}."
+    val guide=if(carriedRate?.compareTo(dailyGuide)==0) transfer
+        else "$transfer С учётом баланса и лимита доступно ${dailyGuide.limitText()}."
     if(advice>=dailyGuide) return guide
     val breakdown=LimitBreakdown(this,mode)
     val why=if(advice.compareTo(breakdown.perDay)==0)

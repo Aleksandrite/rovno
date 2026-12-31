@@ -646,6 +646,39 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun forecastLargePurchaseFromLedger() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val first=java.time.LocalDate.of(2026,4,1)
+            val period=Period(java.time.YearMonth.from(first))
+            await { host.findViewById<View>(android.R.id.content).find("Лимит")!=null }
+            Ledger(host).use { db ->
+                val salary=db.categories().first { it.kind==Kind.INCOME && !it.debt }
+                val food=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }
+                db.saveEntry(Entry(0,salary,30000.toBigDecimal(),first.atStartOfDay()))
+                fun load(day:Int)=db.forecast(period,db.report(period),15000.toBigDecimal(),first.withDayOfMonth(day))!!
+                host.saveForecast(load(1),SpendingMode.BALANCED)
+                val purchase=Entry(0,food,8000.toBigDecimal(),first.atTime(12,0))
+                val id=db.saveEntry(purchase)
+                val card=host.forecastPanel(host.forecastSettings(load(2)))
+                assertNotNull(card.find("241.37 ₽"))
+                card.click("Как рассчитан ориентир")
+                ui.idleFor(Duration.ofMillis(450))
+                val formula="500 − 258,63 = 241,37 ₽"
+                assertNotNull(dialogRoot.find(formula))
+                assertNotNull(dialogRoot.find("Перерасход 7 500 ₽ разделён на 29 дней: $formula."))
+                capture(dialogRoot,"limit-large-purchase",320,780)
+                dialogRoot.click("Закрыть")
+                ui.idleFor(Duration.ofMillis(400))
+                db.saveEntry(purchase.copy(id=id,amount=400.toBigDecimal()))
+                assertEquals("600",host.forecastSettings(load(2)).dailyGuide.exact())
+                db.deleteEntry(id)
+                assertEquals("1000",host.forecastSettings(load(2)).dailyGuide.exact())
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun forecastDayRemainderFromLedger() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
@@ -1266,7 +1299,7 @@ class ScreensTest {
             assertEquals("500",load(0).dailyGuide.exact())
             assertEquals("600",load(1).dailyGuide.exact())
             db.saveEntry(entry.copy(id=id,amount=650.toBigDecimal()))
-            assertEquals("350",load(1).dailyGuide.exact())
+            assertEquals("491.66",load(1).dailyGuide.exact())
             db.deleteEntry(id)
             assertEquals("1000",load(1).dailyGuide.exact())
             ctx.saveForecast(load(1).copy(limit=9000.toBigDecimal()),SpendingMode.FREE)

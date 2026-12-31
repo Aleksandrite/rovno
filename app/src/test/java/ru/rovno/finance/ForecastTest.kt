@@ -54,13 +54,56 @@ class ForecastTest {
             expensesByDay=mapOf(first to debit.toBigDecimal(),first.minusDays(1) to 5000.toBigDecimal(),
                 first.plusDays(1) to 75.toBigDecimal()))
         assertEquals("600",dayAfter(400).dailyGuide.exact())
-        assertEquals("350",dayAfter(650).dailyGuide.exact())
-        assertEquals("0",dayAfter(1100).dailyGuide.exact())
-        assertEquals("325",dayAfter(1100).copy(today=first.plusDays(2)).dailyGuide.exact())
+        assertEquals("491.17",dayAfter(650).dailyGuide.exact())
+        assertEquals("464.7",dayAfter(1100).dailyGuide.exact())
+        assertEquals("489.06",dayAfter(1100).copy(today=first.plusDays(2)).dailyGuide.exact())
         assertEquals("1000",dayAfter(0).dailyGuide.exact())
         assertEquals("600",dayAfter(400).copy(history=data.history,balance=50000.toBigDecimal()).dailyGuide.exact())
         assertNull(dayAfter(400).copy(planStart=first.minusMonths(1)).carry)
     }
+
+    @Test fun largePurchaseSpreadsOnlyTheOverrunAcrossRemainingDays() {
+        val first=LocalDate.of(2026,4,1)
+        val purchase=8000.toBigDecimal()
+        val next=Forecast(Period(YearMonth.from(first)),first.plusDays(1),15000.toBigDecimal(),
+            purchase,22000.toBigDecimal(),emptyList(),emptyList(),planStart=first,planRate=500.toBigDecimal(),
+            expensesByDay=mapOf(first to purchase))
+        assertEquals("241.37",next.dailyGuide.exact())
+        for(mode in SpendingMode.entries) {
+            assertEquals("241.37",next.allowance(mode)?.exact())
+            assertEquals("Перерасход 7 500 ₽ разделён на 29 дней: 500 − 258,63 = 241,37 ₽.",
+                next.carryExplanation(mode))
+        }
+        assertFalse(next.reserveSummary(true).any(Char::isDigit))
+        for(day in 2..30) {
+            val row=next.copy(today=first.withDayOfMonth(day))
+            assertTrue("День $day",row.dailyGuide.signum()>0)
+            assertTrue("День $day",row.dailyGuide<=requireNotNull(row.remainingLimit))
+        }
+        assertEquals("7000",next.copy(today=next.end).dailyGuide.exact())
+        assertEquals("10",next.copy(balance=290.toBigDecimal()).dailyGuide.exact())
+        assertEquals("0",next.copy(balance=BigDecimal.ZERO).dailyGuide.exact())
+        assertEquals("0",next.copy(scheduled=7000.toBigDecimal()).dailyGuide.exact())
+        assertNull(next.copy(spent=15000.toBigDecimal()).carry)
+        val saved=next.copy(today=first.plusDays(10),spent=BigDecimal.ZERO,expensesByDay=emptyMap(),
+            balance=150000.toBigDecimal())
+        assertEquals("5500",saved.dailyGuide.exact())
+    }
+
+    @Test fun carryEndsAtThePeriodBoundary() {
+        val last=LocalDate.of(2026,12,31)
+        val yesterday=last.minusDays(1)
+        for(yearMode in listOf(false,true)) {
+            val period=Period(YearMonth.from(last),yearMode=yearMode)
+            val row=Forecast(period,last,15000.toBigDecimal(),650.toBigDecimal(),50000.toBigDecimal(),
+                emptyList(),emptyList(),planStart=yesterday,planRate=500.toBigDecimal(),
+                expensesByDay=mapOf(yesterday to 650.toBigDecimal()))
+            assertEquals("350",row.dailyGuide.exact())
+            assertTrue(row.carryExplanation(SpendingMode.BALANCED)!!.contains("на 1 день"))
+            assertNull(row.copy(period=period.after(1),today=last.plusDays(1),spent=BigDecimal.ZERO).carry)
+        }
+    }
+
     @Test fun firstIncomeActivatesTheDailyCashCap() {
         val first=LocalDate.of(2026,4,1)
         val plan=Forecast(Period(YearMonth.from(first)),first,15000.toBigDecimal(),

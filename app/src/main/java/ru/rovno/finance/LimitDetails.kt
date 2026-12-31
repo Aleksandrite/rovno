@@ -138,15 +138,11 @@ private fun MainActivity.calculationPage(summary:LimitBreakdown):View=column().a
     val adjusted=day!=null && day.compareTo(summary.perDay)!=0
     val divisor=data.days.daysText()
     val result=day?.limitText() ?: "Нет остатка"
+    val carryFormula=if(day!=null && data.carriedRate?.compareTo(day)==0) data.carryFormula() else null
     val formula=when {
         day==null -> result
+        carryFormula!=null -> carryFormula
         !adjusted -> "${summary.free.limitText()} ÷ $divisor = $result"
-        data.carry!=null && day.compareTo(data.dailyGuide)==0 &&
-            (requireNotNull(data.planRate)+requireNotNull(data.carry)).compareTo(day)==0 -> {
-            val delta=requireNotNull(data.carry)
-            val sign=if(delta.signum()<0) "−" else "+"
-            "${requireNotNull(data.planRate).limitText()} $sign ${delta.abs().limitText()} = $result"
-        }
         data.planning && data.baseRate?.compareTo(day)==0 ->
             "${requireNotNull(data.limit).limitText()} ÷ ${data.periodDays.daysText()} = $result"
         else -> "На сегодня  $result"
@@ -163,8 +159,9 @@ private fun MainActivity.calculationPage(summary:LimitBreakdown):View=column().a
     },h=34.dp,top=6)
     val note=when {
         day==null -> "После платежей и резервов"
+        carryFormula!=null && requireNotNull(data.carry).signum()<0 -> "Перерасход разделён на $divisor"
+        carryFormula!=null -> "С учётом переноса со вчера"
         !adjusted -> "Ориентир на сегодня · ${data.today.paymentDate()}"
-        data.carry!=null && data.dailyGuide.compareTo(day)==0 -> "С учётом переноса со вчера"
         data.planning -> "Плановая норма на день"
         data.dailyGuide.compareTo(day)==0 -> "С учётом дневного ограничения"
         else -> "С учётом привычных расходов"
