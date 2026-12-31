@@ -124,7 +124,19 @@ class ForecastTest {
         assertEquals("10",known.copy(balance=300.toBigDecimal()).dailyGuide.exact())
         val next=plan.copy(planStart=first,planRate=plan.dailyGuide,today=first.plusDays(1),
             spent=400.toBigDecimal(),balance=(-400).toBigDecimal(),expensesByDay=mapOf(first to 400.toBigDecimal()))
-        assertEquals("600",next.dailyGuide.exact())
+        for(row in listOf(next,next.copy(simpleBudget=true),next.copy(historyReady=true),
+            next.copy(limit=400.toBigDecimal()),next.copy(scheduled=15000.toBigDecimal()))) {
+            assertFalse(row.planOnly)
+            assertFalse(row.canShowGuide)
+            assertTrue(BudgetDialogue(row).needsBalance)
+            assertNull(row.carry)
+            assertEquals("0",row.dailyGuide.exact())
+            for(mode in SpendingMode.entries) assertNull(row.allowance(mode))
+        }
+        assertTrue(plan.copy(spent=400.toBigDecimal(),balance=(-400).toBigDecimal(),
+            bookedAhead=400.toBigDecimal()).planOnly)
+        assertFalse(BudgetDialogue(next.copy(balanceKnown=true)).needsBalance)
+        assertEquals("600",next.copy(balanceKnown=true,balance=30000.toBigDecimal()).dailyGuide.exact())
         assertEquals("10",next.copy(balanceKnown=true,balance=290.toBigDecimal()).dailyGuide.exact())
     }
 

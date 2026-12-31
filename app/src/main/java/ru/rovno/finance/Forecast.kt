@@ -58,7 +58,10 @@ internal data class Forecast(
     fun needsWarning(amount:BigDecimal)=amount<=1000.toBigDecimal() ||
         (enough && amount*history.size.toBigDecimal()<history.sumOf { it })
     val planning=limit!=null && (simpleBudget || !balanceKnown || !enough) && actual<limit
-    val planOnly=planning && !balanceKnown
+    // The closing balance already deducts future debits. They are not posted expenses.
+    val postedBalance=balance+bookedAhead
+    val needsOpeningBalance=!balanceKnown && (actual.signum()>0 || postedBalance.signum()<0)
+    val planOnly=planning && !balanceKnown && !needsOpeningBalance
     private val budget=(limit ?: BigDecimal.ZERO)-spent
     val available=(if(balanceKnown) balance.min(budget) else budget)-scheduled-debtReserve
     val left=available-savings-upcoming-cushion

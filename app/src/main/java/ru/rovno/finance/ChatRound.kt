@@ -82,6 +82,7 @@ internal data class LowReview(val amount:BigDecimal,val mode:SpendingMode,val ne
 
 internal fun Forecast.cashMessage(mode:SpendingMode,hidden:Boolean):String {
     paymentWarning?.let { return if(hidden) "Проверьте обязательные платежи." else it.title+". "+it.details() }
+    if(needsOpeningBalance) return "Расходы уже записаны, а поступлений нет. Укажите остаток на сегодня, чтобы рассчитать доступную сумму."
     if(!balanceKnown) return when(mode) {
         SpendingMode.SAVE -> "Поступления пока не учтены. Расчёт будет плановым."
         SpendingMode.BALANCED -> "Доход пока не записан. Пока рассчитаем сумму по лимиту."

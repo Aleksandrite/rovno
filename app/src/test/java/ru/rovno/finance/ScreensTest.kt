@@ -1123,10 +1123,50 @@ class ScreensTest {
             assertFalse(load().canShowGuide)
             db.deleteEntry(old)
             assertFalse(load().balanceKnown)
+            assertTrue(load().needsOpeningBalance)
+            assertFalse(load().canShowGuide)
             val returned=db.writableDatabase.transferCategory(Kind.RETURN)
             db.saveEntry(Entry(0,returned,"30000.01".toBigDecimal(),today.atStartOfDay()))
             assertTrue(load().almostNoCash)
         }
+    }
+
+    @Test fun forecastExpensesWithoutIncomeAskForCurrentBalance() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val key=Period().budgetKey
+        ctx.forecastPrefs.edit().putString(key,"15000").putBoolean("$key.simple",true).apply()
+        Ledger(ctx).use { db ->
+            val expense=db.categories().first { it.kind==Kind.EXPENSE && !it.debt }
+            db.saveEntry(Entry(0,expense,400.toBigDecimal(),LocalDateTime.now()))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Указать остаток")!=null }
+            assertNotNull(root.find("Доход пока не записан"))
+            assertNull(root.find("Как рассчитан ориентир"))
+            capture(root,"expenses-without-income")
+            root.click("Указать остаток")
+            dialogRoot.click("Закрыть")
+            ui.idleFor(Duration.ofMillis(500))
+            Ledger(host).use { assertEquals(1,it.history().size) }
+            root.click("Обсудить прогноз")
+            ui.idleFor(Duration.ofSeconds(18))
+            assertNull(dialogRoot.find("Отправить · Изменить лимит"))
+            dialogRoot.click("Отправить · Указать остаток")
+            val form=dialogRoot
+            form.all().filterIsInstance<EditText>().single().setText("1200")
+            assertNotNull(form.find("В историю запишем доход 1 600 ₽"))
+            form.click("Записать доход")
+            await { root.find("Как рассчитан ориентир")!=null }
+            assertEquals("15000",ctx.forecastPrefs.getString(key,null))
+            assertTrue(ctx.forecastPrefs.getBoolean("$key.simple",false))
+            Ledger(host).use { db ->
+                assertEquals(2,db.history().size)
+                assertEquals("1200",db.report(Period()).closing.balance.exact())
+            }
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun forecastPlanPennyAndPaymentCards() {

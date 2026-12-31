@@ -761,6 +761,26 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
             outgoing(change,false) { revise(false) }
             if(source.simpleBudget || (draft.quick && draft.applied)) outgoing(Chat.again(),false) { revise(true) }
         }
+        fun askBalance() {
+            val openingBalance=source.needsOpeningBalance || source.balance.signum()==0
+            val action=if(openingBalance) "Указать остаток" else "Добавить доход"
+            val message=if(openingBalance && !source.needsOpeningBalance)
+                "Пока не знаю, сколько у вас денег. Укажите остаток, и я посчитаю, сколько можно тратить в день."
+                else source.cashMessage(SpendingMode.BALANCED,privacy.hidden)
+            bubbles(SpendingMode.BALANCED,message)
+            // Opening a form is not a sent reply. Keep the action on screen if cancelled.
+            reply(action,false,null,0,opensForm=true) {
+                recordStartingFunds(source,openingBalance) { updated ->
+                    if(sheet.showing) {
+                        draft.updateBalance(updated)
+                        respond()
+                    }
+                    refresh(true)
+                }
+            }
+            finish()
+        }
+        if(!archived && source.needsOpeningBalance) return askBalance()
         val winner=draft.winner
         val quickHistory=draft.quick && draft.applied && draft.answers.isNotEmpty() && !draft.planningNext
         if((archived || manageLimit) && existing!=null && winner==null && draft.review==null && !quickHistory) {
@@ -823,26 +843,7 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
             }
             hint()
         }
-        if(!archived && draft.needsBalance) {
-            val openingBalance=source.balance.signum()==0
-            val action=if(openingBalance) "Указать остаток" else "Добавить доход"
-            val message=if(openingBalance)
-                "Пока не знаю, сколько у вас денег. Укажите остаток, и я посчитаю, сколько можно тратить в день."
-                else source.cashMessage(SpendingMode.BALANCED,privacy.hidden)
-            bubbles(SpendingMode.BALANCED,message)
-            // Opening a form is not a sent reply. Keep the action on screen if cancelled.
-            reply(action,false,null,0,opensForm=true) {
-                recordStartingFunds(source,openingBalance) { updated ->
-                    if(sheet.showing) {
-                        draft.updateBalance(updated)
-                        respond()
-                    }
-                    refresh(true)
-                }
-            }
-            finish()
-            return
-        }
+        if(!archived && draft.needsBalance) return askBalance()
         fun loanReply(loan:DebtGroup,yes:Boolean,sent:Boolean) {
             outgoing(if(yes) Chat.loanYes() else Chat.loanNo(),sent) {
                 if(sent) {
@@ -1089,11 +1090,20 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
 
 // Record real funds exactly once, in the same ledger as ordinary income. The
 // preview and the dashboard both reload the balance after the transaction.
-private fun MainActivity.recordStartingFunds(source:Forecast,opening:Boolean,done:(Forecast)->Unit) {
+internal fun MainActivity.recordStartingFunds(source:Forecast,opening:Boolean,done:(Forecast)->Unit) {
     val name=if(opening) "Начальный остаток" else "Поступление"
     val form=Sheet(this,if(opening) "Указать остаток" else "Добавить доход")
-    form.text("Сумма появится в истории как доход «$name».")
-    val field=moneyInput(form.body,"Сумма, ₽","").amount
+    val reconcile=source.needsOpeningBalance
+    if(reconcile) form.text("Введите остаток сейчас. Чтобы не вычесть расходы повторно, добавим их к сумме дохода «$name».")
+    else form.text("Сумма появится в истории как доход «$name».")
+    val field=moneyInput(form.body,if(reconcile) "Остаток сейчас, ₽" else "Сумма, ₽","").amount
+    val offset=if(reconcile) (-source.postedBalance).max(zero) else zero
+    if(reconcile && !privacy.hidden) {
+        val preview=form.text("")
+        field.watch {
+            preview.text=parseAmount(field.value)?.let { "В историю запишем доход "+(it+offset).limitText() }.orEmpty()
+        }
+    }
     form.action("Записать доход") {
         val raw=field.value.replace(" ","")
         val value=if(raw.length<=24) parseAmount(raw) else null
@@ -1107,13 +1117,20 @@ private fun MainActivity.recordStartingFunds(source:Forecast,opening:Boolean,don
             return@action
         }
         form.commit({
-            writableDatabase.atomic {
+            fun current()=requireNotNull(forecast(source.period,report(source.period),source.limit,source.today))
+            val updated=writableDatabase.atomic {
+                if(reconcile) {
+                    val latest=current()
+                    if(latest.balanceKnown || latest.postedBalance.compareTo(source.postedBalance)!=0)
+                        throw UserError("Баланс изменился. Откройте прогноз ещё раз.")
+                }
                 val category=categories().firstOrNull {
                     it.kind==Kind.INCOME && !it.archived && !it.debt && it.name.equals(name,true)
                 } ?: Category(0,Kind.INCOME,name,"fin:wallet").let { it.copy(id=saveCategory(it)) }
-                saveEntry(Entry(0,category,value,time))
-                requireNotNull(forecast(source.period,report(source.period),source.limit,source.today))
+                saveEntry(Entry(0,category,value+offset,time))
+                current()
             }
+            forecastSettings(updated)
         },done)
     }
     form.show()

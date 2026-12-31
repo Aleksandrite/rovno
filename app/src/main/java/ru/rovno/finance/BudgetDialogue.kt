@@ -30,12 +30,14 @@ internal val Forecast.reserveRoom get()=(reserveBudget-savings-upcoming-cushion)
 internal class BudgetDialogue(live:Forecast) {
     var quick=!live.historyReady
         private set
-    val needsBalance get()=quick && live.limit==null && !live.hasCash && step==BudgetStep.LIMIT && review==null
+    val needsBalance get()=live.needsOpeningBalance ||
+        (quick && live.limit==null && !live.hasCash && step==BudgetStep.LIMIT && review==null)
     fun updateBalance(data:Forecast) {
         live=data
+        // Keep the user's answers, including the snapshot of a completed plan.
+        if(snapshot!=null) return
         source=data
         loans=data.borrowed.filterNot { it.closed }.groupDebts(monthly=true)
-        restart()
     }
     var live=live
         private set

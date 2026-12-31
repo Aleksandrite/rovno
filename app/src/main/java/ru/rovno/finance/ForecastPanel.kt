@@ -133,11 +133,15 @@ internal fun MainActivity.forecastPanel(data:Forecast)=panel().apply {
             hidden -> "Покажите суммы, чтобы проверить расчёт."
             warning!=null -> warning.details().replace(Regex("(?<=\\d) (?=[\\d₽])"),"\u00a0")
             data.almostNoCash -> "Если разделить баланс на оставшиеся дни, получится меньше копейки в день."
+            data.needsOpeningBalance -> "Расходы уже записаны. Укажите, сколько денег осталось сейчас."
             !data.balanceKnown -> "Добавьте поступление, чтобы рассчитать доступный остаток."
             else -> "Отложите необязательные траты. Если есть незаписанный доход, добавьте его."
         }
         put(label(note,14,muted).apply { minLines=2 },top=8)
-        if(changeLimit) put(button("Обсудить лимит",action=::openChat),top=12)
+        if(data.needsOpeningBalance) put(button("Указать остаток") {
+            host.recordStartingFunds(data,true) { host.refresh(true) }
+        },top=12)
+        else if(changeLimit) put(button("Обсудить лимит",action=::openChat),top=12)
         else put(button("Добавить доход",action=host::addForecastIncome),top=12)
     }
     heading.minimumHeight=42.dp
@@ -150,7 +154,7 @@ internal fun MainActivity.forecastPanel(data:Forecast)=panel().apply {
         heading.put(View(context),0,1,1f)
         heading.put(chatButton(),40.dp,40.dp)
         tap(::openChat)
-        if(warning!=null || (data.balanceKnown && !data.hasCash)) noCash()
+        if(warning!=null || data.needsOpeningBalance || (data.balanceKnown && !data.hasCash)) noCash()
         return@apply
     }
     val modes=SpendingMode.entries
