@@ -341,6 +341,45 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun financeEditorsSlideWithoutChangingWindowDim() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            await { host.findViewById<View>(android.R.id.content).find("Лимит")!=null }
+            val categories=Ledger(host).use { it.categories() }
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+            fun sample():Int {
+                val window=dialog.window!!
+                val panel=(dialogRoot as ViewGroup).getChildAt(0)
+                val shades=mutableSetOf<Float>()
+                val positions=List(24) {
+                    ui.idleFor(Duration.ofMillis(16))
+                    shades.add(window.attributes.dimAmount)
+                    panel.translationY
+                }
+                if(android.animation.ValueAnimator.areAnimatorsEnabled())
+                    assertTrue(positions.toString(),positions.distinct().size>=4)
+                assertEquals(.6f,window.attributes.dimAmount,.001f)
+                assertEquals(0f,panel.translationY,.1f)
+                dialogRoot.click("Закрыть")
+                ui.idleFor(Duration.ofMillis(420))
+                return shades.size
+            }
+            host.categoryEditor(Kind.EXPENSE)
+            val counts=mutableListOf(sample())
+            for(kind in listOf(Kind.EXPENSE, Kind.INCOME)) {
+                val category=categories.first { it.kind==kind && !it.debt }
+                host.entryEditor(category, Entry(1,category,125.toBigDecimal(),LocalDateTime.now()))
+                counts.add(sample())
+            }
+            assertEquals(listOf(1,1,1),counts)
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun sheetPullAcrossEditors() {
         val ctx=RuntimeEnvironment.getApplication()
         val now=LocalDateTime.now()
@@ -3619,6 +3658,7 @@ class ScreensTest {
             val form = dialogRoot
             assertNull(form.find("Сканировать чек"))
             assertNull(form.find("Добавить товар"))
+            assertNull(form.find("Стереть цифру"))
             form.click("Без подкатегории")
             dialogRoot.click("Аванс")
             val amount = form.all().filterIsInstance<EditText>().first()
@@ -3635,8 +3675,12 @@ class ScreensTest {
             form.click("5")
             assertEquals("3 500,5", amount.value)
             assertFalse(form.find("35 000 ₽")!!.isSelected)
+            val erase = form.find("Стереть цифру")
             form.click("Готово")
             assertFalse(form.find("00")!!.isShown)
+            assertTrue(amount.requestFocus())
+            assertSame(erase, form.find("Стереть цифру"))
+            form.click("Скрыть клавиатуру")
             form.click("35 000 ₽")
             assertEquals("35 000", amount.value)
             capture(form, "entry-income", 390, 860)

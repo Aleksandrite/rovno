@@ -13,7 +13,7 @@ import android.view.WindowManager
 import android.widget.*
 
 class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false, private val slideMs:Long=310L,
-            private val groupPanel:Boolean=false, finance:Boolean=false, overline:View?=null) {
+            private val groupPanel:Boolean=false, private val finance:Boolean=false, overline:View?=null) {
     private var closing=false
     internal var onClosing:(()->Unit)?=null
     internal var dismissAction:(()->Unit)?=null
@@ -221,14 +221,19 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
                         insets
                     }
                 }
-                setLayout(fill,fill)
             }
+            // Attach the dialog at its final size without a second window update.
+            setLayout(fill, if(fullPage) fill else wrap)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }
 
     // Android uses the top dimming window. Never clear the shade of a sheet underneath.
     private var nested=false
+    // A window attribute change can trigger a system relayout. Keep the system
+    // dim fixed for finance forms and slide only their content.
+    private val animateWindowDim get() = !finance && !nested && !fullPage
+
     fun show() {
         nested=!fullPage && host.access.sheets.lastOrNull { it.showing }?.fullPage==false
         host.access.sheets.add(this)
@@ -247,7 +252,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         hidden = false
         if (host.access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if(!dialog.isShowing && android.animation.ValueAnimator.areAnimatorsEnabled() && slideMs>0) {
-            if(chatShade==null && !nested) dialog.window!!.setDimAmount(0f)
+            if(animateWindowDim) dialog.window!!.setDimAmount(0f)
             chrome.addOnLayoutChangeListener(object:View.OnLayoutChangeListener {
                 override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int) {
                     if(v.height==0) return
@@ -260,7 +265,6 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             })
         }
         dialog.show()
-        dialog.window!!.setLayout(fill, if(fullPage) fill else wrap)
         body.requestFocus()
     }
 
@@ -273,8 +277,9 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     private fun place(y:Float) {
         val height=chrome.height.coerceAtLeast(1).toFloat()
         chrome.translationY=y.coerceIn(0f,height)
+        if(chatShade==null && !animateWindowDim) return
         val dim=.60f*(1f-chrome.translationY/height)
-        if(chatShade!=null) chatShade.alpha=(255*dim).toInt() else if(!nested) dialog.window!!.setDimAmount(dim)
+        if(chatShade!=null) chatShade.alpha=(255*dim).toInt() else dialog.window!!.setDimAmount(dim)
     }
 
     private fun animateTo(target:Float,speed:Float=0f) {

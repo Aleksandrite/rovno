@@ -35,31 +35,34 @@ internal fun MainActivity.entryKeypad(sheet: Sheet, amount: EditText, focus: (Bo
             text.replace(start, end, key)
         }
     }
-    val keys = listOf("1", "2", "3", "erase", "4", "5", "6", "00",
-        "7", "8", "9", "hide", ",", "0", ".", "done")
-    keys.chunked(4).forEachIndexed { index, group ->
-        val line = panel.put(row(), top = if (index == 0) 0 else 6)
-        group.forEachIndexed { col, key ->
-            val action = col == 3
-            val view = when (key) {
-                "erase" -> icon(R.drawable.ic_erase, FinanceStyle.accent, 24, 48, description = "Стереть цифру")
-                "hide" -> icon(R.drawable.ic_down, FinanceStyle.accent, 23, 48, description = "Скрыть клавиатуру")
-                "done" -> icon(R.drawable.ic_done, 0xff191c35.toInt(), 24, 48, description = "Готово")
-                else -> label(key, 22, if (action) FinanceStyle.accent else ink, align = Gravity.CENTER).financeFont(560)
+    fun buildKeys() {
+        val keys = listOf("1", "2", "3", "erase", "4", "5", "6", "00",
+            "7", "8", "9", "hide", ",", "0", ".", "done")
+        keys.chunked(4).forEachIndexed { index, group ->
+            val line = panel.put(row(), top = if (index == 0) 0 else 6)
+            group.forEachIndexed { col, key ->
+                val action = col == 3
+                val view = when (key) {
+                    "erase" -> icon(R.drawable.ic_erase, FinanceStyle.accent, 24, 48, description = "Стереть цифру")
+                    "hide" -> icon(R.drawable.ic_down, FinanceStyle.accent, 23, 48, description = "Скрыть клавиатуру")
+                    "done" -> icon(R.drawable.ic_done, 0xff191c35.toInt(), 24, 48, description = "Готово")
+                    else -> label(key, 22, if (action) FinanceStyle.accent else ink, align = Gravity.CENTER).financeFont(560)
+                }
+                val color = when {
+                    key == "done" -> FinanceStyle.accent
+                    action -> 0xff282936.toInt()
+                    else -> 0xff31323e.toInt()
+                }
+                view.background = shape(color, 14)
+                view.tap { if (key == "hide" || key == "done") close() else type(key) }
+                if (key == "erase") view.setOnLongClickListener { amount.text.clear(); true }
+                line.put(view, 0, 49.dp, if (action) .83f else 1f, left = if (col == 0) 0 else 6)
             }
-            val color = when {
-                key == "done" -> FinanceStyle.accent
-                action -> 0xff282936.toInt()
-                else -> 0xff31323e.toInt()
-            }
-            view.background = shape(color, 14)
-            view.tap { if (key == "hide" || key == "done") close() else type(key) }
-            if (key == "erase") view.setOnLongClickListener { amount.text.clear(); true }
-            line.put(view, 0, 49.dp, if (action) .83f else 1f, left = if (col == 0) 0 else 6)
         }
     }
     amount.showSoftInputOnFocus = false
     amount.setOnFocusChangeListener { _, focused ->
+        if (focused && panel.childCount == 0) buildKeys()
         focus(focused)
         panel.visibility = if (focused) View.VISIBLE else View.GONE
         sheet.dismissAction = if (focused) ::close else null
