@@ -17,5 +17,4 @@
         <item name="android:navigationBarColor">#F2F3F6</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
-    <color name="icon_bg">#275FDA</color>
 </resources>

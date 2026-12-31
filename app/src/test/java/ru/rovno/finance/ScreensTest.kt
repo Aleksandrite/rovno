@@ -341,7 +341,7 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun financeEditorsSlideWithoutChangingWindowDim() {
+    @Test fun financeEditorsSlideAndFadeTogether() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             val host=controller.get()
@@ -350,6 +350,7 @@ class ScreensTest {
             org.robolectric.shadows.ShadowChoreographer.setPaused(true)
             org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
             fun sample():Int {
+                val sheet=host.access.sheets.last()
                 val window=dialog.window!!
                 val panel=(dialogRoot as ViewGroup).getChildAt(0)
                 val shades=mutableSetOf<Float>()
@@ -360,20 +361,41 @@ class ScreensTest {
                 }
                 if(android.animation.ValueAnimator.areAnimatorsEnabled())
                     assertTrue(positions.toString(),positions.distinct().size>=4)
-                assertEquals(.6f,window.attributes.dimAmount,.001f)
+                assertEquals(153,sheet.shadeAlpha)
                 assertEquals(0f,panel.translationY,.1f)
                 dialogRoot.click("Закрыть")
-                ui.idleFor(Duration.ofMillis(420))
+                // ColorDrawable scales its base color alpha with integer arithmetic.
+                val expected=android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK)
+                val fade=List(26) {
+                    ui.idleFor(Duration.ofMillis(16))
+                    val alpha=sheet.shadeAlpha!!
+                    expected.alpha=(153f*(1-panel.translationY/panel.height)).toInt()
+                    assertEquals(expected.alpha.toFloat(),alpha.toFloat(),1f)
+                    alpha
+                }
+                if(android.animation.ValueAnimator.areAnimatorsEnabled())
+                    assertTrue(fade.toString(),fade.distinct().size>=4)
+                assertTrue(fade.zipWithNext().all { (a,b) -> a>=b })
+                assertEquals(0,fade.last())
+                assertFalse(sheet.showing)
                 return shades.size
             }
             host.categoryEditor(Kind.EXPENSE)
             val counts=mutableListOf(sample())
             for(kind in listOf(Kind.EXPENSE, Kind.INCOME)) {
                 val category=categories.first { it.kind==kind && !it.debt }
+                host.entryEditor(category)
+                counts.add(sample())
                 host.entryEditor(category, Entry(1,category,125.toBigDecimal(),LocalDateTime.now()))
                 counts.add(sample())
             }
-            assertEquals(listOf(1,1,1),counts)
+            host.categoryEditor(Kind.EXPENSE,categories.first { it.kind==Kind.EXPENSE && !it.debt })
+            counts.add(sample())
+            host.cardEditor()
+            counts.add(sample())
+            host.operationTime(LocalDateTime.now()) {}
+            counts.add(sample())
+            assertEquals(List(8) { 1 },counts)
         } finally {
             org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             controller.pause().stop().destroy()
@@ -4642,6 +4664,7 @@ class ScreensTest {
             assertEquals("Тренировки", name.value)
             dialogRoot.click("Закрыть")
             dialogRoot.click("Не сохранять")
+            ui.idleFor(Duration.ofMillis(420))
             assertFalse(editor.isShowing)
         } finally { controller.pause().stop().destroy() }
     }
@@ -4653,21 +4676,23 @@ class ScreensTest {
             host.categoryEditor(Kind.EXPENSE)
             ui.idleFor(Duration.ofMillis(420))
             val editor=dialog
-            val shade=editor.window!!.attributes.dimAmount
+            val parent=host.access.sheets.last()
+            assertEquals(153,parent.shadeAlpha)
             val field=dialogRoot.all().filterIsInstance<EditText>().first()
             val y=field.top
             dialogRoot.click("Выбрать значок")
-            val picker=dialog
+            val picker=host.access.sheets.last()
             repeat(10) {
                 ui.idleFor(Duration.ofMillis(35))
-                assertEquals(shade,picker.window!!.attributes.dimAmount,.001f)
+                assertEquals(153,parent.shadeAlpha)
             }
+            assertEquals(153,picker.shadeAlpha)
             dialogRoot.click("Значок «Интернет»")
             repeat(10) {
                 ui.idleFor(Duration.ofMillis(35))
-                if(picker.isShowing) assertEquals(shade,picker.window!!.attributes.dimAmount,.001f)
-                assertEquals(shade,editor.window!!.attributes.dimAmount,.001f)
+                assertEquals(153,parent.shadeAlpha)
             }
+            assertEquals(0,picker.shadeAlpha)
             assertSame(editor,dialog)
             assertEquals(y,field.top)
             assertNotNull(dialogRoot.find("Значок «Интернет»"))

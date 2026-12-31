@@ -54,7 +54,29 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     internal var privacyChanged:(()->Unit)?=null
     // A full-screen chat already owns the entire viewport. Dim it locally
     // instead of asking the window manager to relayout on every slide frame.
-    private val chatShade=if(fullPage) ColorDrawable(Color.BLACK).apply { alpha=0 } else null
+    private val shade=if(fullPage || finance) ColorDrawable(Color.BLACK) else null
+    internal val shadeAlpha get()=shade?.alpha
+    // A compact dialog covers only its panel. Paint on the window immediately
+    // below it so a nested picker leaves the original backdrop untouched.
+    private var shadeHost:View?=null
+    private val resizeShade=View.OnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
+        shade?.setBounds(0,0,v.width,v.height)
+    }
+    private fun attachShade() {
+        if(!finance || fullPage || shadeHost!=null) return
+        val parent=host.access.sheets.takeWhile { it!==this }.lastOrNull { it.showing }
+        val view=(parent?.dialog?.window ?: host.window).decorView
+        shadeHost=view
+        view.addOnLayoutChangeListener(resizeShade)
+        shade!!.setBounds(0,0,view.width,view.height)
+        view.overlay.add(shade)
+    }
+    private fun detachShade() {
+        val view=shadeHost ?: return
+        view.removeOnLayoutChangeListener(resizeShade)
+        view.overlay.remove(shade!!)
+        shadeHost=null
+    }
     private val chrome=host.column()
     private var followBottom=false
     private var smoothFollow=false
@@ -189,6 +211,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             if(close) dismissDown(speed) else animateTo(0f)
         }
         dialog.setOnDismissListener {
+            detachShade()
             host.access.sheets.remove(this)
             dismissed?.invoke()
         }
@@ -198,9 +221,9 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
             setWindowAnimations(0)
-            if(chatShade!=null) {
+            if(shade!=null) {
                 clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                content.background=chatShade
+                if(fullPage) content.background=shade
             } else {
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 setDimAmount(0.60f)
@@ -230,9 +253,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
 
     // Android uses the top dimming window. Never clear the shade of a sheet underneath.
     private var nested=false
-    // A window attribute change can trigger a system relayout. Keep the system
-    // dim fixed for finance forms and slide only their content.
-    private val animateWindowDim get() = !finance && !nested && !fullPage
+    private val animateWindowDim get() = shade==null && !nested
 
     fun show() {
         nested=!fullPage && host.access.sheets.lastOrNull { it.showing }?.fullPage==false
@@ -245,13 +266,17 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
 
     internal fun conceal() {
         hidden = true
+        detachShade()
         dialog.hide()
     }
 
     internal fun reveal() {
         hidden = false
         if (host.access.store.enabled) dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if(!dialog.isShowing && android.animation.ValueAnimator.areAnimatorsEnabled() && slideMs>0) {
+        attachShade()
+        val animate=!dialog.isShowing && android.animation.ValueAnimator.areAnimatorsEnabled() && slideMs>0
+        if(!dialog.isShowing) shade?.alpha=if(animate) 0 else 153
+        if(animate) {
             if(animateWindowDim) dialog.window!!.setDimAmount(0f)
             chrome.addOnLayoutChangeListener(object:View.OnLayoutChangeListener {
                 override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int) {
@@ -277,9 +302,9 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
     private fun place(y:Float) {
         val height=chrome.height.coerceAtLeast(1).toFloat()
         chrome.translationY=y.coerceIn(0f,height)
-        if(chatShade==null && !animateWindowDim) return
+        if(shade==null && !animateWindowDim) return
         val dim=.60f*(1f-chrome.translationY/height)
-        if(chatShade!=null) chatShade.alpha=(255*dim).toInt() else dialog.window!!.setDimAmount(dim)
+        if(shade!=null) shade.alpha=(255*dim).toInt() else dialog.window!!.setDimAmount(dim)
     }
 
     private fun animateTo(target:Float,speed:Float=0f) {
@@ -309,12 +334,13 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
         stopSlide()
         host.access.sheets.remove(this)
         hidden = false
+        detachShade()
         dialog.dismiss()
     }
 
     fun close() {
         if(busy || closing) return
-        if(fullPage) dismissDown() else dispose()
+        if(finance) slideOut() else if(fullPage) dismissDown() else dispose()
     }
 
     internal fun closeAnimated() = dismissDown()
@@ -326,6 +352,10 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             host.confirm("Закрыть без сохранения?", "Введённые данные будут потеряны.", "Не сохранять") { close() }
             return
         }
+        slideOut(speed)
+    }
+
+    private fun slideOut(speed:Float=0f) {
         closing=true
         onClosing?.invoke()
         animateTo(chrome.height.toFloat(),speed)
@@ -374,7 +404,7 @@ class Sheet(private val host: MainActivity, title: String, subtitle:String?=null
             busy = false
             dialog.setCancelable(true)
         }) {
-            dispose()
+            if(finance) slideOut() else dispose()
             done(it)
         }
     }
