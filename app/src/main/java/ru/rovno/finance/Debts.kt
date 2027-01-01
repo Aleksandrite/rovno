@@ -180,21 +180,29 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
         kind == Kind.INCOME -> "Взял в долг"
         else -> "Дал в долг"
     }
-    val sheet = Sheet(this,title)
+    val editing = original != null
+    val sheet = Sheet(this, title, finance = editing || sectionStyle)
     val body = sheet.body
-    val person = if (!repayment) {
+    val person = if (editing) {
+        debtContact(body, requireNotNull(debt), repayment)
+    } else if (!repayment) {
         sheet.caption(if (kind == Kind.INCOME) "У кого взял" else "Кому дал")
-        body.put(input("Имя человека",debt?.person.orEmpty(),limit=80),top=6)
-    } else null
-    if (repayment) sheet.text("${debt!!.person} · остаток ${debt.remaining.rubles()}")
-    val initial = original?.amount ?: if (repayment) debt!!.remaining else null
-    sheet.caption("Сумма, ₽")
-    val amount = moneyInput(body, "Сумма", initial?.exact().orEmpty(), size = 23).amount.apply {
-        setSelectAllOnFocus(true)
+        body.put(input("Имя человека",limit=80),top=6)
+    } else {
+        sheet.text("${debt!!.person} · остаток ${debt.remaining.rubles()}")
+        null
     }
-    if(repayment) {
+    val amount = if (original != null) {
+        debtEditAmount(body, requireNotNull(debt), original, repayment)
+    } else {
+        sheet.caption("Сумма, ₽")
+        moneyInput(body, "Сумма", debt?.remaining?.exact().orEmpty(), size = 23).amount.apply {
+            setSelectAllOnFocus(true)
+        }
+    }
+    if (repayment && !editing) {
         val loan=requireNotNull(debt)
-        val dueBefore=loan.first.amount-loan.paid+(original?.amount ?: java.math.BigDecimal.ZERO)
+        val dueBefore=loan.first.amount-loan.paid
         val hint=body.put(figure("",14,muted),top=6)
         fun updateExcess() {
             val excess=parseAmount(amount.value)?.minus(dueBefore)
@@ -213,11 +221,19 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
     var due: LocalDate? = if (debt != null) debt.due else at.toLocalDate().plusMonths(1)
     var autoDue = debt == null && !repayment
     lateinit var dueLabel: TextView
-    fun caption() = due?.format(dateFormat) ?: "Без срока"
-    sheet.caption("Дата и время операции")
-    fun stamp() = at.toLocalDate().label() + " · " + at.format(clockFormat)
+    val group = if (editing) entryGroup(body, 14) else null
+    fun field(title: String, icon: Int, value: String, onClick: () -> Unit): TextView {
+        if (group != null) return entryPicker(group, icon, title, value, onClick)
+        sheet.caption(title)
+        val picker = picker(value, icon, onClick)
+        body.put(picker.first, top = 6)
+        return picker.second
+    }
+    fun caption() = due?.format(if (editing) debtDay else dateFormat) ?: "Без срока"
+    fun stamp() = (if (editing) at.format(debtDay) else at.toLocalDate().label()) + " · " + at.format(clockFormat)
     lateinit var timeLabel: TextView
-    val date = picker(stamp(), R.drawable.ic_date) {
+    timeLabel = field(if (editing) "Дата и время" else "Дата и время операции",
+        if (editing) R.drawable.ic_time else R.drawable.ic_date, stamp()) {
         operationTime(at) { chosen ->
             at = chosen
             timeLabel.text = stamp()
@@ -227,35 +243,39 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
             }
         }
     }
-    timeLabel = date.second
-    body.put(date.first, top=6)
     if (!repayment) {
-        sheet.caption("Срок возврата")
-        val deadline = body.put(row(),top=6)
-        val duePicker = picker(caption(),R.drawable.ic_date) {
-            dueDate(due ?: at.toLocalDate().plusMonths(1)) {
-                autoDue = false
-                due = it
-                dueLabel.text=caption()
+        fun setDue(value: LocalDate?) {
+            autoDue = false
+            due = value
+            dueLabel.text = caption()
+        }
+        fun pickDue() {
+            dueDate(due ?: at.toLocalDate().plusMonths(1), if (editing && due != null) ({ setDue(null) }) else null) {
+                setDue(it)
             }
         }
-        dueLabel=duePicker.second
-        deadline.put(duePicker.first,0,wrap,1f)
-        deadline.put(roundButton(R.drawable.ic_close,"Без срока",{ autoDue=false; due=null; dueLabel.text=caption() },muted),
-            40.dp,40.dp,left=10)
+        if (group != null) {
+            dueLabel = entryPicker(group, R.drawable.ic_date, "Срок возврата", caption(), ::pickDue)
+        } else {
+            sheet.caption("Срок возврата")
+            val deadline = body.put(row(), top = 6)
+            val duePicker = picker(caption(), R.drawable.ic_date, ::pickDue)
+            dueLabel = duePicker.second
+            deadline.put(duePicker.first, 0, wrap, 1f)
+            deadline.put(roundButton(R.drawable.ic_close,"Без срока",{ setDue(null) },muted),40.dp,40.dp,left=10)
+        }
     }
-    sheet.caption("Карта")
     lateinit var cardLabel: TextView
-    val select = picker(card.ifEmpty { "Без карты" },R.drawable.ic_card) {
+    cardLabel = field("Карта", R.drawable.ic_card, card.ifEmpty { "Без карты" }) {
         pickCard(card) {
             card = it?.label.orEmpty()
             cardLabel.text = card.ifEmpty { "Без карты" }
         }
     }
-    cardLabel=select.second
-    body.put(select.first,top=6)
-    sheet.caption("Комментарий")
-    val comment=body.put(input("Необязательно",original?.comment.orEmpty(),lines=3),top=6)
+    val comment = if (original != null) entryComment(body, original.comment) else {
+        sheet.caption("Комментарий")
+        body.put(input("Необязательно", lines=3),top=6)
+    }
     sheet.financeAction(if (original!=null) "Сохранить" else if (repayment) "Записать возврат" else "Добавить долг") {
         val value = parseAmount(amount.value)
         val name = person?.value ?: debt!!.person
@@ -273,7 +293,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
     sheet.show()
 }
 
-private fun MainActivity.dueDate(initial: LocalDate, choose: (LocalDate) -> Unit) {
+private fun MainActivity.dueDate(initial: LocalDate, clear: (() -> Unit)?, choose: (LocalDate) -> Unit) {
     val sheet = Sheet(this, "Срок возврата", finance=true)
     val weekdays = listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс")
     var selected = initial
@@ -321,6 +341,7 @@ private fun MainActivity.dueDate(initial: LocalDate, choose: (LocalDate) -> Unit
     val labels = sheet.body.put(row(),top=14)
     weekdays.forEach { labels.put(label(it,13,muted,align=Gravity.CENTER),0,wrap,1f) }
     sheet.body.put(grid,top=6)
+    if (clear != null) sheet.body.put(button("Без срока") { sheet.close(); clear() }, top = 8)
     draw()
     sheet.show()
 }

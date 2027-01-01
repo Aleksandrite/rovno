@@ -51,23 +51,8 @@ internal fun FrameLayout.categoryInitial(symbol: SubIcon, size: Int) {
     })
 }
 
-internal class EntryAmount(private val host: MainActivity, sheet: Sheet, category: Category, initial: String) {
-    private val color = category.kind.entryTint
-    private val panel = sheet.body.put(BalancePanel(host, finance = true).apply {
-        waveColor = tint(color, 32)
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xff31323f.toInt(), 0xff292a35.toInt(),
-                if (category.kind.incoming) 0xff2e3b40.toInt() else 0xff3d343d.toInt())).apply {
-            cornerRadius = 21.dp.toFloat()
-            setStroke(1.dp, FinanceStyle.border)
-        }
-        setPadding(16.dp, 13.dp, 14.dp, 13.dp)
-    }, top = 12)
-    private val line = panel.put(host.row())
-    private val numbers = line.put(host.column(), 0, wrap, 1f)
-    private val caption = numbers.put(host.label("Сумма", 14, 0xffd4d5e0.toInt()).financeFont(570))
-    private val value = numbers.put(host.row())
-    val amount = value.put(host.input("0 ₽", initial, decimal = true).apply {
+internal fun MainActivity.entryAmountField(initial: String, color: Int) =
+    input("0 ₽", initial, decimal = true).apply {
         id = View.generateViewId()
         background = null
         minimumHeight = 48.dp
@@ -89,7 +74,25 @@ internal class EntryAmount(private val host: MainActivity, sheet: Sheet, categor
         }
         watch { fit() }
         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
-    }, 0, wrap, 1f)
+    }
+
+internal class EntryAmount(private val host: MainActivity, sheet: Sheet, category: Category, initial: String) {
+    private val color = category.kind.entryTint
+    private val panel = sheet.body.put(BalancePanel(host, finance = true).apply {
+        waveColor = tint(color, 32)
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xff31323f.toInt(), 0xff292a35.toInt(),
+                if (category.kind.incoming) 0xff2e3b40.toInt() else 0xff3d343d.toInt())).apply {
+            cornerRadius = 21.dp.toFloat()
+            setStroke(1.dp, FinanceStyle.border)
+        }
+        setPadding(16.dp, 13.dp, 14.dp, 13.dp)
+    }, top = 12)
+    private val line = panel.put(host.row())
+    private val numbers = line.put(host.column(), 0, wrap, 1f)
+    private val caption = numbers.put(host.label("Сумма", 14, 0xffd4d5e0.toInt()).financeFont(570))
+    private val value = numbers.put(host.row())
+    val amount = value.put(host.entryAmountField(initial, color), 0, wrap, 1f)
     private val currency = value.put(host.label("₽", 32, color).financeFont(650).apply {
         pad(6, 0)
         followAmount(amount)

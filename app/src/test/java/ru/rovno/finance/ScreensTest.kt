@@ -4799,6 +4799,76 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun editDebtAndRepaymentKeepsMovementsLinked() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val at = LocalDateTime.of(2026,12,10,14,25)
+        val due = at.plusDays(19).toLocalDate()
+        val card = "Банк •• 0123"
+        Ledger(ctx).use { db ->
+            val incoming = db.categories().first { it.debt && it.kind == Kind.INCOME }
+            val outgoing = db.categories().first { it.debt && it.kind == Kind.EXPENSE }
+            val id = db.saveDebtMovement(Entry(0,incoming,12000.toBigDecimal(),at,
+                comment="На ремонт машины",card=card),"Андрей К.",due)
+            db.saveDebtMovement(Entry(0,outgoing,4000.toBigDecimal(),at.plusDays(8),
+                comment="Первый платёж",card=card),"Андрей К.",null,id)
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Кафе") != null }
+            root.click("Долги")
+            await { root.find("Андрей К.") != null }
+            root.click("Андрей К.")
+            dialogRoot.click("Изменить долг")
+            val edit = dialogRoot
+            assertNotNull(edit.find("8 000 ₽"))
+            assertNotNull(edit.find("4 000 ₽"))
+            capture(edit,"edit-loan")
+            capture(edit,"edit-loan-small",320,640)
+            val fields = edit.all().filterIsInstance<EditText>().toList()
+            fields[0].setText("Андрей Котов")
+            fields[1].setText("3500")
+            assertNotNull(edit.find("Сверх долга"))
+            assertNotNull(edit.find("500 ₽"))
+            fields[1].setText("13000.25")
+            assertNotNull(edit.find("9 000.25 ₽"))
+            edit.click("Срок возврата")
+            dialogRoot.click("Без срока")
+            assertNotNull(edit.find("Без срока"))
+            edit.click("Сохранить")
+            await { root.find("Андрей Котов") != null && dialogRootOrNull() == null }
+            root.click("Андрей Котов")
+            dialogRoot.click("Изменить возврат")
+            val pay = dialogRoot
+            assertNotNull(pay.find("Андрей Котов"))
+            assertNotNull(pay.find("9 000.25 ₽"))
+            capture(pay,"edit-repayment")
+            capture(pay,"edit-repayment-small",320,640)
+            val values = pay.all().filterIsInstance<EditText>().toList()
+            assertEquals(2,values.size)
+            values[0].setText("14000")
+            assertNotNull(pay.find("Сверх долга"))
+            assertNotNull(pay.find("999.75 ₽"))
+            values[0].setText("13000.25")
+            assertNotNull(pay.find("0 ₽"))
+            values[0].setText("5000.25")
+            assertNotNull(pay.find("8 000 ₽"))
+            values[1].setText("Перевод")
+            pay.click("Сохранить")
+            await { root.find("8 000 ₽") != null && dialogRootOrNull() == null }
+            Ledger(ctx).use { db ->
+                val saved = db.debts().single()
+                assertNull(saved.due)
+                assertEquals("Андрей Котов",saved.person)
+                assertEquals("13000.25",saved.first.amount.exact())
+                assertEquals("5000.25",saved.payments.single().amount.exact())
+                assertEquals("Перевод",saved.payments.single().comment)
+                assertEquals(card,saved.payments.single().card)
+                assertEquals("8000",saved.remaining.exact())
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun debtsFromTabAndRepayment() {
         val now = LocalDateTime.now().minusDays(8)
         Ledger(RuntimeEnvironment.getApplication()).use { db ->
