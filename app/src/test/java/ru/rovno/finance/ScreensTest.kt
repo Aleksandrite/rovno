@@ -3734,6 +3734,7 @@ class ScreensTest {
         root.openHistoryCard()
         await { root.find("Яблонька") != null }
         capture(root, "history-width")
+        capture(root, "history-narrow", 320, 740)
         val list = root.all().filterIsInstance<ListView>().single()
         for (size in listOf(320, 360, 393, 430)) {
             list.measure(View.MeasureSpec.makeMeasureSpec(size.dp, View.MeasureSpec.EXACTLY),
@@ -3741,7 +3742,10 @@ class ScreensTest {
             list.layout(0, 0, size.dp, 640.dp)
             val rows = list.all().filterIsInstance<SwipeRow>().toList()
             assertEquals(4, rows.size)
-            assertEquals(1, rows.map { it.card.height }.distinct().size)
+            assertTrue(rows.all { it.card.height >= 66.dp })
+            assertTrue(rows[1].card.height > rows.first().card.height)
+            val route = rows[1].find("Саратов → Энгельс") as TextView
+            assertEquals(0, route.layout.getEllipsisCount(route.lineCount - 1))
             for (row in rows) {
                 val pos = IntArray(2)
                 row.card.getLocationInWindow(pos)
@@ -4061,13 +4065,16 @@ class ScreensTest {
         assertEquals(5, list.count)
         list.gesture(row(0))
         await { dialogRootOrNull() != null }
-        assertNotNull(dialogRoot.find("Тинькофф · Сегодня · 17:58"))
-        assertNull(dialogRoot.find("Карта"))
+        assertNotNull(dialogRoot.find("Супермаркет · 17:58"))
+        assertNotNull(dialogRoot.find("Карта"))
+        assertNotNull(dialogRoot.find("Тинькофф"))
+        assertNotNull(dialogRoot.find("Дата"))
         capture(dialogRoot, "details")
         dialogRoot.click("Закрыть")
         assertTrue(row(1).performClick())
         await { dialogRootOrNull() != null }
-        assertNotNull(dialogRoot.find("Сегодня · 17:36"))
+        assertNotNull(dialogRoot.find("Расход · 17:36"))
+        assertNotNull(dialogRoot.find("Без карты"))
         dialogRoot.click("Закрыть")
         list.gesture(row(0), dx = 95) {
             assertTrue(front(0).translationX > 70.dp)
@@ -4089,7 +4096,7 @@ class ScreensTest {
         dialogRoot.click("Да")
         await { root.find("−292 ₽") == null && root.find("Для пирога") != null && dialogRootOrNull() == null }
         assertEquals(4, root.all().filterIsInstance<ListView>().single().count)
-        assertNotNull(root.find("Продукты"))
+        assertNotNull(root.find("Супермаркет"))
         assertNotNull(root.find("−50 ₽"))
         controller.pause().stop().destroy()
     }
@@ -4370,7 +4377,8 @@ class ScreensTest {
         root.click("Пятёрочка")
         await { dialogRootOrNull() != null }
         assertNotNull(dialogRoot.find("Яблоки свежие"))
-        assertNotNull(dialogRoot.find("0.75 × 120 ₽ = 90 ₽"))
+        assertNotNull(dialogRoot.find("0.75 × 120 ₽"))
+        assertNotNull(dialogRoot.find("90 ₽"))
         assertTrue(File(host.cacheDir, "captures").listFiles().isNullOrEmpty())
         dialogRoot.click("Закрыть")
         controller.pause().stop().destroy()
@@ -4540,7 +4548,8 @@ class ScreensTest {
         capture(root, "shops-history")
         root.click("Пятёрочка")
         await { dialogRootOrNull() != null }
-        assertNotNull((dialogRoot.find("Продукты") as TextView).compoundDrawables[0])
+        assertTrue(dialogRoot.find("Продукты") is TextView)
+        assertEquals(2, (dialogRoot.all().filterIsInstance<FinanceGlass>().single().parent as ViewGroup).childCount)
         capture(dialogRoot,"colored-expense-details")
         dialogRoot.click("Закрыть")
         root.click("Настройки")
@@ -5304,6 +5313,14 @@ class ScreensTest {
         await { root.find("Дал · Максим Иванов") != null }
         assertEquals("",query.value)
         assertEquals(3, root.findViewById<ListView>(android.R.id.list).adapter.count)
+        query.setText("пяте")
+        root.click("Фильтр по категории")
+        await { dialogRootOrNull()!=null && dialogRoot.find("Продукты · Расход") != null }
+        dialogRoot.click("Продукты · Расход")
+        await { root.find("Снять фильтр") != null && root.find("Чай с мятой") != null }
+        assertEquals("пяте", (root.find("Поиск в истории") as EditText).value)
+        root.click("Снять фильтр")
+        await { root.find("Все") != null && root.find("Чай с мятой") != null }
         controller.pause().stop().destroy()
     }
 

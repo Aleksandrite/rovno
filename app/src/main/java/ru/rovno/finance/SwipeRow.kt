@@ -3,6 +3,7 @@ package ru.rovno.finance
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.drawable.StateListDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -41,9 +42,24 @@ internal class SwipeRow(context: Context) : FrameLayout(context) {
             addView(symbol, LayoutParams(28.dp, 28.dp, Gravity.CENTER_VERTICAL or Gravity.START))
         }
         addView(card, fill, wrap)
+    }
+
+    private var edges = -1
+    fun groupEdges(first: Boolean, last: Boolean) {
+        val next = (if (first) 1 else 0) + (if (last) 2 else 0)
+        if (edges == next) return
+        edges = next
+        val top = if (first) 22.dp.toFloat() else 0f
+        val bottom = if (last) 22.dp.toFloat() else 0f
+        val corners = floatArrayOf(top,top,top,top,bottom,bottom,bottom,bottom)
+        underlay.cornerRadii = corners
+        fun surface(color: Int) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadii = corners
+        }
         card.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_activated), shape(if(darkTheme) 0xff263b5c.toInt() else 0xffe1eeff.toInt(), 18, blue))
-            addState(intArrayOf(), shape(backdrop, 18))
+            addState(intArrayOf(android.R.attr.state_activated), surface(0xff393b50.toInt()))
+            addState(intArrayOf(), surface(0xff22232c.toInt()))
         }
     }
 

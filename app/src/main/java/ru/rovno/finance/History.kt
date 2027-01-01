@@ -15,20 +15,33 @@ import android.widget.*
 fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: Int = 0): View = column().apply {
     isFocusableInTouchMode = true
     val top = put(header())
+    val heading = top.getChildAt(0) as LinearLayout
+    heading.put(financeButton(R.drawable.ic_filter, "Фильтр по категории") {
+        query({ allCategories() }) { categories ->
+            if (!top.isAttachedToWindow) return@query
+            val options = categories.map { it.name + " · " + it.kind.singular + if (it.archived) " · архив" else "" }
+            choose("Категория", listOf("Все категории") + options,
+                categories.indexOfFirst { it.id == historyFilter.category?.id } + 1,
+                leading = { i -> categories.getOrNull(i-1)?.let { FinanceGlass(this@historyScreen,it.icon) } }) { i ->
+                openHistory(HistoryFilter(category = categories.getOrNull(i-1), query = historyFilter.query))
+            }
+        }
+    }, 40.dp, 40.dp, left=8)
     val bar = top.put(row().apply {
-        background = shape(field, 15, stroke)
-        setPadding(13.dp, 0, 3.dp, 0)
+        background = shape(0xff30313b.toInt(), 17, FinanceStyle.border)
+        setPadding(14.dp, 8.dp, 5.dp, 6.dp)
     }, top = 12)
-    bar.put(icon(R.drawable.ic_search, muted, 20), 20.dp, 20.dp)
-    val search = bar.put(input("Поиск по операциям", historyFilter.query).apply {
+    val field = bar.put(column(), 0, wrap, 1f)
+    field.put(label("Поиск по операциям", 13, muted))
+    val search = field.put(input("Название или комментарий", historyFilter.query).apply {
         background = null
         contentDescription = "Поиск в истории"
-        minimumHeight = 46.dp
-        pad(10, 8)
+        minimumHeight = 36.dp
+        pad(0, 2)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_SEARCH
         setSelection(length())
-    }, 0, wrap, 1f)
+    })
     val clear = bar.put(icon(R.drawable.ic_close, muted, 20, 44, description = "Очистить поиск").apply {
         tap { search.text.clear() }
         visibility = if (search.length() == 0) View.GONE else View.VISIBLE
@@ -84,6 +97,7 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
             reload(historyFilter.copy(kind = Kind.entries.getOrNull(it - 1)))
         }.apply {
             for(i in 0 until childCount) (getChildAt(i) as TextView).apply {
+                minimumHeight=40.dp
                 maxLines=1
                 setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
             }
@@ -170,7 +184,8 @@ private class EntriesAdapter(
         val entry = entries[position]
         val day = entry.time.toLocalDate()
         val newDay = position == 0 || entries[position - 1].time.toLocalDate() != day
-        cell.bind(entry, if (newDay) days.getValue(day) else null)
+        val lastOfDay = entries.getOrNull(position + 1)?.time?.toLocalDate() != day
+        cell.bind(entry, if (newDay) days.getValue(day) else null, lastOfDay)
         return cell.root
     }
 }
@@ -179,12 +194,12 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
     val root = host.column().apply {
         tag = this@EntryCell
         layoutParams = AbsListView.LayoutParams(fill, wrap)
-        pad(0, 4)
     }
-    private val header = root.put(host.row().apply { pad(2, 2) })
-    private val date = header.put(host.label("", 16, blue, true), wrap)
-    private val net = header.put(host.figure("", 16, blue, Gravity.END), 0, wrap, 1f, left = 8)
-    private val info = header.put(host.icon(R.drawable.ic_info, blue, 21, 42), 42.dp, 42.dp)
+    private val header = root.put(host.row().apply { pad(1, 2) })
+    private val date = header.put(host.label("", 16, ink, true).single(), wrap)
+    private val calendar = header.put(host.label("", 16, ink, true).single(), 0, wrap, 1f)
+    private val info = header.put(host.icon(R.drawable.ic_info, muted, 19, 42), 42.dp, 42.dp)
+    private val divider = root.divider().apply { setBackgroundColor(0xff34353f.toInt()) }
     private var boundTotals: Totals? = null
     private lateinit var entry: Entry
 
@@ -195,18 +210,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         info.setOnClickListener {
             activate(null)
             val totals = boundTotals ?: return@setOnClickListener
-            val details = Sheet(host, date.text.toString())
-            fun metric(title: String, value: String, color: Int) {
-                val line = details.body.put(host.row().apply { pad(0, 10) })
-                line.put(host.label(title, 16, ink, true), wrap)
-                line.put(host.figure(value, 18, color, Gravity.END), 0, wrap, 1f, left = 8)
-            }
-            metric("Доходы", host.amountText(totals.income), green)
-            metric("Расходы", host.amountText(totals.expense), coral)
-            details.body.divider(4)
-            if(totals.transfers.signum()!=0) metric("Переводы",host.amountText(totals.transfers,true),blue)
-            metric("Итог дня", host.amountText(totals.balance, true), blue)
-            details.show()
+            host.daySummary(entry.time.toLocalDate(), totals)
         }
     }
     private val swipe = root.put(SwipeRow(host).apply {
@@ -217,10 +221,8 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         )
     })
     private val item = swipe.card.apply {
-        // Reserve four text lines at the current font scale, independent of optional fields.
-        pad(12, 8)
-        layoutParams.height = maxOf(96.dp, host.label("", 15, ink, true).lineHeight +
-            3 * host.label("", 13).lineHeight + 30.dp)
+        pad(14, 10)
+        minimumHeight = 66.dp
     }
 
     private fun withProducts(show: (Entry) -> Unit) {
@@ -230,61 +232,111 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         }
     }
 
-    private val symbol = item.put(host.label("", 21, ink, false, Gravity.CENTER), 42.dp, 42.dp)
+    private val symbol = item.put(FrameLayout(host), 42.dp, 42.dp)
     private val middle = item.put(host.column(), 0, wrap, 1.4f, left = 10)
     private val title = middle.put(host.label("", 15, ink, true).single())
-    private val sub = middle.put(host.label("", 13, blue).single(), top = 3)
-    private val direction = middle.put(host.label("", 13, ink).single(), top = 3)
+    private val direction = middle.put(host.label("", 13, ink).single().apply { maxLines = 2 }, top = 3)
     private val caption = middle.put(host.label("", 13, muted).single(), top = 4)
     private val note = middle.put(host.label("", 13, muted).single(), top = 4)
     private val amount = item.put(host.figure("", 16, ink, Gravity.END), 0, wrap, 1f, left = 6)
-    fun bind(entry: Entry, totals: Totals?) {
+    fun bind(entry: Entry, totals: Totals?, lastOfDay: Boolean) {
         if (this::entry.isInitialized && this.entry.id != entry.id) swipe.close(animate = false)
         this.entry = entry
         val category = entry.category
         swipe.readOnly=category.kind.isTransfer
         boundTotals = totals
         header.visibility = if (totals != null) View.VISIBLE else View.GONE
+        swipe.groupEdges(totals != null, lastOfDay)
+        divider.visibility = if (totals == null) View.VISIBLE else View.GONE
         if (totals != null) {
-            date.text = entry.time.toLocalDate().label()
-            net.text = host.amountText(totals.balance, true)
-            info.contentDescription = "Итоги за " + entry.time.toLocalDate().label().lowercase(russian)
+            val day = entry.time.toLocalDate()
+            val relative = day.label()
+            val recent = relative == "Сегодня" || relative == "Вчера"
+            date.text = if (recent) relative else day.historyDate()
+            calendar.text = if (recent) " · " + day.historyDate() else ""
+            info.contentDescription = "Итоги за " + relative.lowercase(russian)
         }
-        symbol.showCategory(category, entry.subcategory, host.preferences.storeIcons, false)
-        title.text = category.name
-        sub.visibility = if (entry.subLabel.isEmpty()) View.GONE else View.VISIBLE
-        sub.text = entry.subLabel
+        symbol.historyIcon(entry, host.preferences.storeIcons, 42)
+        title.text = entry.subLabel.ifBlank { category.name }
         direction.text = entry.trip?.direction
         direction.visibility = if (direction.text.isBlank()) View.GONE else View.VISIBLE
-        val fullRoute = direction.visibility == View.VISIBLE && sub.visibility == View.VISIBLE
-        caption.text = listOf(entry.time.format(clockFormat), if (fullRoute) entry.comment else "", entry.card)
-            .filter { it.isNotEmpty() }.joinToString(" · ")
-        note.visibility = if (!fullRoute && entry.comment.isNotBlank()) View.VISIBLE else View.GONE
+        caption.text = entry.time.format(clockFormat) + " · " + entry.card.ifBlank { "Без карты" }
+        note.visibility = if (entry.comment.isNotBlank()) View.VISIBLE else View.GONE
         note.text = entry.comment
         amount.text = host.amountText(if (category.kind.incoming) entry.amount else -entry.amount, true)
-        amount.setTextColor(if(category.kind.isTransfer) blue else category.kind.color)
+        amount.setTextColor(if(category.kind.isTransfer) FinanceStyle.accent else category.kind.entryTint)
     }
+}
+
+private val shortDay = java.time.format.DateTimeFormatter.ofPattern("d MMMM", russian)
+private fun java.time.LocalDate.historyDate() =
+    format(shortDay) + if (year == java.time.LocalDate.now().year) "" else " $year"
+
+private fun FrameLayout.historyIcon(entry: Entry, initials: Boolean, size: Int) {
+    val cat = entry.category
+    if ((getChildAt(0) as? FinanceGlass)?.iconId != cat.icon) {
+        removeAllViews()
+        addView(FinanceGlass(context,cat.icon),size.dp,size.dp)
+    }
+    val badge = cat.subIcon(entry.subcategory,initials)
+    categoryInitial(badge,size*2/5)
+    getChildAt(0).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    getChildAt(0).contentDescription = null
+    contentDescription = if (badge.letter == null) "Значок «${categoryArt(cat.icon).title}»" else cat.name
+}
+
+private fun MainActivity.daySummary(day: java.time.LocalDate, totals: Totals) {
+    val sheet = Sheet(this, day.historyDate())
+    val summary = sheet.body.put(BalancePanel(this, finance=true).apply { pad(18) }, top=8)
+    summary.put(label("Итог дня", 14, muted))
+    val color = when {
+        privacy.hidden || totals.balance.signum()==0 -> ink
+        totals.balance.signum()>0 -> green
+        else -> coral
+    }
+    summary.put(figure(amountText(totals.balance,true),32,color).financeFont(760),top=6)
+    val metrics = sheet.body.put(panel().apply { pad(16,2) },top=12)
+    fun metric(iconId:Int, title:String, value:String, tint:Int) {
+        if (metrics.childCount>0) metrics.divider().setBackgroundColor(FinanceStyle.border)
+        val line = metrics.put(row().apply { minimumHeight=54.dp })
+        line.put(icon(iconId,blue,20),20.dp,20.dp)
+        line.put(label(title,15),wrap,left=10)
+        line.put(figure(value,16,tint,Gravity.END),0,wrap,1f,left=8)
+    }
+    metric(R.drawable.ic_in,"Доходы",amountText(totals.income),green)
+    metric(R.drawable.ic_out,"Расходы",amountText(totals.expense),coral)
+    metric(R.drawable.fin_transfer,"Переводы",amountText(totals.transfers,true),ink)
+    sheet.show()
 }
 
 internal fun MainActivity.entryDetails(entry: Entry) {
     val cat = entry.category
-    val sheet = Sheet(this, cat.name)
-    sheet.heading.showCategory(cat, entry.subcategory, preferences.storeIcons, true)
+    val sheet = Sheet(this, cat.name, finance=true)
     val body = sheet.body
-    sheet.text(cat.kind.singular + if (cat.archived) " · категория в архиве" else "")
-    body.put(figure(entry.amount.rubles(), 32, cat.kind.color), top = 8)
-    sheet.text(listOf(entry.card, entry.time.toLocalDate().label(), entry.time.format(clockFormat))
-        .filter { it.isNotBlank() }.joinToString(" · "))
+    val summary = body.put(BalancePanel(this, finance=true).apply { pad(18) },top=8)
+    val line = summary.put(row())
+    val values = line.put(column(),0,wrap,1f)
+    val caption = entry.subLabel.ifBlank { cat.kind.singular }
+    values.put(label(caption + " · " + entry.time.format(clockFormat),14,muted))
+    values.put(figure(entry.amount.rubles(),32,if(cat.kind.isTransfer) blue else cat.kind.entryTint).financeFont(760),top=6)
+    line.put(FrameLayout(this).apply { historyIcon(entry,preferences.storeIcons,62) },62.dp,62.dp,left=10)
+    if (cat.archived) sheet.text("Категория в архиве")
+    val details = body.put(panel().apply { pad(16,2) },top=12)
+    fun detail(iconId:Int,title:String,value:String) {
+        if (details.childCount>0) details.divider().setBackgroundColor(FinanceStyle.border)
+        val item = details.put(row().apply { minimumHeight=52.dp; pad(0,8) })
+        item.put(icon(iconId,blue,20),20.dp,20.dp)
+        item.put(label(title,15),wrap,left=10)
+        item.put(label(value,14,ink,true,Gravity.END),0,wrap,1f,left=10)
+    }
+    detail(R.drawable.ic_card,"Карта",entry.card.ifBlank { "Без карты" })
+    detail(R.drawable.ic_history,"Дата",entry.time.toLocalDate().historyDate())
     entry.geotag?.let {
         showGeotag(sheet, it) { entry.subcategory }
         body.put(label("Уточнить место",14,blue,true,Gravity.CENTER).apply {
             minimumHeight=42.dp
             tap { adjustPin(sheet,entry) }
         })
-    }
-    if (entry.subLabel.isNotEmpty()) {
-        sheet.caption(if (entry.trip == null) "Подкатегория" else "Транспорт")
-        body.put(label(entry.subLabel, 17), top = 4)
     }
     entry.trip?.direction?.takeIf { it.isNotBlank() }?.let {
         sheet.caption("Направление")
@@ -295,18 +347,21 @@ internal fun MainActivity.entryDetails(entry: Entry) {
         body.put(label(entry.comment, 17), top = 4)
     }
     if (entry.products.isNotEmpty()) {
-        sheet.caption("Товары")
+        body.put(label("Товары",17,ink,true),top=16)
+        val products = body.put(panel().apply { pad(14,2) },top=10)
         entry.products.forEach {
-            body.divider(10)
+            if (products.childCount>0) products.divider().setBackgroundColor(FinanceStyle.border)
             val product = it
-            val productRow = body.put(row().apply {
+            val productRow = products.put(row().apply {
                 pad(0, 10)
                 tap { openPrice(product.name, sheet) }
             })
             productRow.put(productIcon(product), 36.dp, 36.dp)
             val line = productRow.put(column(), 0, wrap, 1f, left = 10)
-            line.put(label(product.name, 16, blue, true))
-            line.put(label(product.description(), 14, muted), top = 4)
+            line.put(label(product.name, 15, ink, true))
+            val receipt = if (product.receiptCost != null) " · по чеку" else ""
+            line.put(label("${product.quantity.exact()} × ${product.price.rubles()}$receipt", 13, muted), top = 4)
+            productRow.put(figure(product.cost.rubles(),14,ink,Gravity.END),0,wrap,.65f,left=6)
         }
     }
     if (entry.debtId != null) {

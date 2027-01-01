@@ -9,10 +9,10 @@ import android.view.View
 import android.widget.TextView
 import java.math.BigDecimal
 
-// Shared chrome for the four secondary tabs. Home, history and chat keep their own styles.
+// Shared chrome for history and secondary tabs. Home and chat keep their own styles.
 internal val Context.sectionStyle: Boolean
     get() = when ((this as? MainActivity)?.page) {
-        Page.GOALS, Page.STATS, Page.DEBTS, Page.SETTINGS -> true
+        Page.HISTORY, Page.GOALS, Page.STATS, Page.DEBTS, Page.SETTINGS -> true
         else -> false
     }
 

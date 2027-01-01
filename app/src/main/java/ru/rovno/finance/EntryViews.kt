@@ -35,16 +35,18 @@ internal fun MainActivity.entrySheet(category: Category, editing: Boolean): Shee
     }
 }
 
-internal fun Sheet.entryInitial(symbol: SubIcon) {
-    if (leading.childCount > 1) leading.removeViewAt(1)
+internal fun Sheet.entryInitial(symbol: SubIcon) = leading.categoryInitial(symbol, 23)
+
+internal fun FrameLayout.categoryInitial(symbol: SubIcon, size: Int) {
+    if (childCount > 1) removeViewAt(1)
     val letter = symbol.letter ?: return
-    leading.addView(ImageView(leading.context).apply {
-        background = shape(0xff38394d.toInt(), 12, 0xff22232c.toInt())
+    addView(ImageView(context).apply {
+        background = shape(0xff38394d.toInt(), (size+1)/2, 0xff22232c.toInt())
         setImageResource(letter)
         if (symbol.tone > 1) setColorFilter(pickerTone(symbol.tone).letter)
         pad(1)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }, FrameLayout.LayoutParams(23.dp, 23.dp, Gravity.END or Gravity.BOTTOM).apply {
+    }, FrameLayout.LayoutParams(size.dp, size.dp, Gravity.END or Gravity.BOTTOM).apply {
         setMargins(0, 0, -2.dp, 0)
     })
 }
