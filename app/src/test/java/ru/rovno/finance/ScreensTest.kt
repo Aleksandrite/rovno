@@ -5172,6 +5172,47 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun fundedPurchaseReversesWithoutLosingInput() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click("Покупки")
+            val form = dialogRoot
+            val toggle = form.find("За чужой счёт") as android.widget.CompoundButton
+            val panel = form.all().filterIsInstance<ExpandableColumn>().single()
+            assertEquals(View.GONE, panel.visibility)
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+            fun frames(count: Int) = repeat(count) { ui.idleFor(Duration.ofMillis(10)) }
+            toggle.performClick()
+            frames(35)
+            assertEquals(1f, panel.alpha, 0f)
+            val paid = panel.all().filterIsInstance<EditText>().single()
+            paid.setText("146")
+            toggle.performClick()
+            frames(7)
+            val halfway = panel.alpha
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue(halfway > 0f && halfway < 1f)
+            }
+            toggle.performClick()
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) assertEquals(halfway, panel.alpha, 0.001f)
+            frames(35)
+            assertEquals(View.VISIBLE, panel.visibility)
+            assertEquals(1f, panel.alpha, 0f)
+            assertEquals("146", paid.value)
+            assertTrue(paid.isEnabled)
+            toggle.performClick()
+            frames(35)
+            assertEquals(View.GONE, panel.visibility)
+            assertFalse(paid.isEnabled)
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun fundedPurchaseAddAndEdit() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
@@ -5190,6 +5231,7 @@ class ScreensTest {
             paid.setText("146")
             assertNull(paid.error)
             assertNotNull(form.find("Остаток от покупки · +0.01 ₽"))
+            ui.idleFor(Duration.ofMillis(350))
             capture(form,"funded-purchase")
             form.click("Добавить расход")
             await { dialogRootOrNull()==null && root.find("0.01 ₽")!=null }
@@ -5203,6 +5245,7 @@ class ScreensTest {
             dialogRoot.click("Редактировать")
             await { dialogRootOrNull()!=null && dialogRoot.find("За чужой счёт")!=null }
             val editSwitch=dialogRoot.find("За чужой счёт") as android.widget.CompoundButton
+            assertEquals(1f, dialogRoot.all().filterIsInstance<ExpandableColumn>().single().alpha, 0f)
             capture(dialogRoot,"funded-edit")
             editSwitch.performClick()
             assertFalse(editSwitch.isChecked)

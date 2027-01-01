@@ -14,15 +14,17 @@ internal interface CardFold {
     fun restoreAfterDrag()
 }
 
-internal class CategoryGrid(ctx:Context,private val arrow:View,private var open:Boolean,
-                            private val onExpand:(Boolean)->Unit={}):
-    LinearLayout(ctx),CardFold {
+internal open class ExpandableColumn(ctx: Context, expanded: Boolean, private val arrow: View? = null,
+                                     private val onExpand: (Boolean) -> Unit = {}) : LinearLayout(ctx) {
+    protected var open = expanded
+        private set
     private var fraction=if(open) 1f else 0f
     private var animation:ValueAnimator?=null
     init {
         orientation=VERTICAL
+        alpha=fraction
         visibility=if(open) VISIBLE else GONE
-        arrow.rotation=if(open) 0f else -90f
+        arrow?.rotation=if(open) 0f else -90f
     }
 
     override fun onMeasure(w:Int,h:Int) {
@@ -35,14 +37,14 @@ internal class CategoryGrid(ctx:Context,private val arrow:View,private var open:
         animateContent(expanded)
     }
 
-    private fun animateContent(expand:Boolean):ValueAnimator {
+    protected fun animateContent(expand:Boolean):ValueAnimator {
         animation?.removeAllListeners()
         animation?.cancel()
         visibility=VISIBLE
         onExpand(expand)
         val next=pullAnimation(fraction,if(expand) 1f else 0f) {
             fraction=it
-            arrow.rotation=-90f*(1f-it)
+            arrow?.rotation=-90f*(1f-it)
             alpha=it
             requestLayout()
         }
@@ -57,10 +59,14 @@ internal class CategoryGrid(ctx:Context,private val arrow:View,private var open:
         return next
     }
 
-    override fun foldForDrag()=if(open) animateContent(false) else null
-    override fun restoreAfterDrag() { if(open) animateContent(true) }
     override fun onDetachedFromWindow() {
         animation?.end()
         super.onDetachedFromWindow()
     }
+}
+
+internal class CategoryGrid(ctx:Context, arrow:View, open:Boolean, onExpand:(Boolean)->Unit={}):
+    ExpandableColumn(ctx, open, arrow, onExpand), CardFold {
+    override fun foldForDrag()=if(open) animateContent(false) else null
+    override fun restoreAfterDrag() { if(open) animateContent(true) }
 }

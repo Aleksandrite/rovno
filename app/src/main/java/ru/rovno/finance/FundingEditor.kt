@@ -1,6 +1,5 @@
 package ru.rovno.finance
 
-import android.view.View
 import android.widget.EditText
 import java.math.BigDecimal
 
@@ -17,15 +16,13 @@ internal class FundingEditor(host:MainActivity, sheet:Sheet, amount:EditText, in
             pad(0, 6)
         }, 0, wrap, 1f, left = if (compactEntry) 6 else 10)
     }
-    private val fields = group.put(host.column().apply { setPadding(0, 0, 0, 14.dp) })
+    private val fields = group.put(ExpandableColumn(host, initial != null).apply { setPadding(0, 0, 0, 14.dp) })
     private var received:EditText?=null
     val enabled get()=toggle.isChecked
 
     init {
-        fun render() {
-            fields.visibility=if(enabled) View.VISIBLE else View.GONE
-            if(!enabled) received?.clearFocus()
-            if(!enabled || received!=null) return
+        fun ensureFields() {
+            if (received != null) return
             fields.divider().setBackgroundColor(FinanceStyle.border)
             fields.put(host.label("Сумма чека не войдёт в расходы. Товары и цены сохранятся.", 13,
                 FinanceStyle.secondary).financeFont(540), top = 10)
@@ -55,8 +52,12 @@ internal class FundingEditor(host:MainActivity, sheet:Sheet, amount:EditText, in
             amount.watch { update() }
             update()
         }
-        toggle.setOnCheckedChangeListener { _,_-> render() }
-        render()
+        if (enabled) ensureFields()
+        toggle.setOnCheckedChangeListener { _, checked ->
+            if (checked) ensureFields() else received?.clearFocus()
+            received?.isEnabled = checked
+            fields.setExpanded(checked)
+        }
     }
 
     fun read(spent:BigDecimal):BigDecimal? {
