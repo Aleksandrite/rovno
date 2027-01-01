@@ -242,6 +242,8 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
         bubbles(mode,text,offer,accept,anchor)
         for((speaker,line) in extraMessages("$anchor.after")) bubbles(speaker,line)
     }
+    var discussion = emptyList<Insight>()
+    var insightRequest = 0
     var comparing = false
     fun offers(data:Forecast,winner:SpendingMode?=null, expanded:Boolean=false) {
         if(!data.canShowGuide) {
@@ -343,6 +345,8 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
     fun render(animate:Boolean=true,afterReply:Boolean=false,draft:BudgetDialogue=active,archiveIndex:Int=-1):Unit {
         val archived=archiveIndex>=0
         if(!archived) {
+            insightRequest++
+            if (privacy.hidden || draft.welcome || (!manageLimit && !draft.applied)) discussion=emptyList()
             motion.reset()
             selection.clear()
             delivery.reset()
@@ -762,6 +766,43 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
             if(archived && removed==null) {
                 outgoing(if(draft.extendedReply) Chat.again() else change,true)
                 return
+            }
+            if (!archived && !privacy.hidden && source.balanceKnown) {
+                val path=discussion
+                if (path.isNotEmpty()) {
+                    path.forEachIndexed { index,item ->
+                        outgoing(item.question,true)
+                        bubbles(item.speaker,item.answer,anchor="insight$index")
+                    }
+                    for (item in path.last().followUps) {
+                        outgoing(item.question,false) {
+                            discussion=path+item
+                            render(afterReply=true)
+                        }
+                    }
+                    if (path.size>1) outgoing("Назад",false) {
+                        discussion=path.dropLast(1)
+                        render(animate=false)
+                    }
+                    outgoing("Вернуться к бюджету",false) {
+                        discussion=emptyList()
+                        render(animate=false)
+                    }
+                    return
+                }
+                fun explore(title:String, read:Ledger.()->Insight) {
+                    reply(title,false,null,0,opensForm=true) {
+                        val request=++insightRequest
+                        query(read) { result ->
+                            if (request==insightRequest && sheet.showing && !privacy.hidden && draft===active) {
+                                discussion=listOf(result)
+                                render(afterReply=true)
+                            }
+                        }
+                    }
+                }
+                explore("Зарплата и цели") { salaryInsight(source) }
+                explore("Разобрать покупки") { shoppingInsight(source.today) }
             }
             removal(draft.winner ?: currentMode())
             if(archived) return

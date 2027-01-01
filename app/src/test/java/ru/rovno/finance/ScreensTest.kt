@@ -984,7 +984,9 @@ class ScreensTest {
             host.forecastChat(data)
             frames()
             assertNotNull(dialogRoot.find("Отправить · Изменить лимит"))
-            val messages=transcript().dropLast(2)
+            val options=listOf("Зарплата и цели","Разобрать покупки",Chat.remove(),Chat.change())
+            assertEquals(options,transcript().takeLast(options.size))
+            val messages=transcript().dropLast(options.size)
             assertTrue(messages.isNotEmpty())
             send("Изменить лимит")
             val revised=transcript()
@@ -1649,6 +1651,35 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun forecastInsightPrivacyAndReturn() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            val data=Forecast(Period(),java.time.LocalDate.now(),15000.toBigDecimal(),0.toBigDecimal(),
+                20000.toBigDecimal(),emptyList(),emptyList())
+            fun frames()=ui.idleFor(Duration.ofSeconds(30))
+            host.forecastChat(data)
+            frames()
+            dialogRoot.click("Отправить · Зарплата и цели")
+            await { ui.idleFor(Duration.ofMillis(500)); dialogRoot.find("Отправить · Вернуться к бюджету")!=null }
+            frames()
+            dialogRoot.click("Отправить · Вернуться к бюджету")
+            frames()
+            dialogRoot.click("Отправить · Разобрать покупки")
+            await { ui.idleFor(Duration.ofMillis(500)); dialogRoot.find("Отправить · Вернуться к бюджету")!=null }
+            frames()
+            dialogRoot.click("Скрыть суммы")
+            frames()
+            assertNull(dialogRoot.find("Отправить · Разобрать покупки"))
+            assertNull(dialogRoot.find("Отправить · Вернуться к бюджету"))
+            dialogRoot.click("Показать суммы")
+            frames()
+            assertNotNull(dialogRoot.find("Отправить · Зарплата и цели"))
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun forecastCommonAdvice() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
@@ -2118,7 +2149,8 @@ class ScreensTest {
             fun checkActions() {
                 val actions=dialogRoot.all().mapNotNull { it.contentDescription?.toString() }
                     .filter { it.startsWith("Отправить · ") }.toList()
-                assertEquals(listOf("Отправить · Убрать лимит","Отправить · Изменить лимит"),actions)
+                assertEquals(listOf("Отправить · Зарплата и цели","Отправить · Разобрать покупки",
+                    "Отправить · Убрать лимит","Отправить · Изменить лимит"),actions)
                 assertNull(dialogRoot.find("Назад"))
                 assertNull(dialogRoot.find("Дальше"))
             }
@@ -2141,6 +2173,8 @@ class ScreensTest {
             send("Не планирую")
             send("Без запаса")
             frames(70)
+            assertEquals(1,dialogRoot.all().filterIsInstance<TextView>().count { it.text.toString()=="Выбрать режим" })
+            send("Сравнить режимы")
             assertEquals(3,dialogRoot.all().filterIsInstance<TextView>().count { it.text.toString()=="Выбрать режим" })
             assertTrue(dialogRoot.all().filterIsInstance<TextView>().any { it.text.endsWith("Кого выберете?") })
             capture(dialogRoot,"budget-offers")
