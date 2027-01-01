@@ -10,7 +10,7 @@ internal class MoneyField(val amount: EditText, val calculator: View)
 
 internal fun MainActivity.moneyInput(parent: LinearLayout, hint: String, initial: String,
                                      top: Int = 6, size: Int = 16, showCurrency: Boolean = false,
-                                     allowZero: Boolean = false, finance: Boolean = false): MoneyField {
+                                     allowZero: Boolean = false, finance: Boolean = sectionStyle): MoneyField {
     val bar = parent.put(row().apply {
         background = if (finance) FinanceStyle.inputBox() else shape(field, 16, stroke)
         setPadding(0, 0, 4.dp, 0)
@@ -59,7 +59,7 @@ internal fun MainActivity.openCalculator(target: EditText, allowZero: Boolean) {
     val calc = AmountCalculation(target.value)
     val sheet = Sheet(this, "Калькулятор")
     val display = sheet.body.put(row().apply {
-        background = shape(field, 16, stroke)
+        background = if (context.sectionStyle) FinanceStyle.panel() else shape(field, 16, stroke)
         setPadding(16.dp, 10.dp, 4.dp, 10.dp)
     }, top = 4)
     val lines = display.put(column(), 0, wrap, 1f)
@@ -107,8 +107,9 @@ internal fun MainActivity.openCalculator(target: EditText, allowZero: Boolean) {
         val line = sheet.body.put(row(), top = if (index == 0) 16 else 7)
         keys.forEachIndexed { col, key ->
             val fillColor = when {
-                key == '=' -> tint(blue, 52)
-                col == 3 -> tint(blue, 26)
+                key == '=' -> tint(sectionColor(blue), 52)
+                col == 3 -> tint(sectionColor(blue), 26)
+                sectionStyle -> FinanceStyle.chip
                 else -> field
             }
             line.put(label(key.toString(), 25, if (col == 3) blue else ink, true, Gravity.CENTER).apply {

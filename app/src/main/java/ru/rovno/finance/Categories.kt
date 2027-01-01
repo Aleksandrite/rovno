@@ -47,12 +47,19 @@ private fun MainActivity.confirmEntries(category: Category) {
     sheet.show()
 }
 
-private fun MainActivity.pickCategoryIcon(selected: String?, onChosen: (String) -> Unit) {
+internal fun MainActivity.pickCategoryIcon(selected: String?, automatic: (() -> Unit)? = null, onChosen: (String) -> Unit) {
     val sheet = Sheet(this, "Выберите значок", finance = true)
     val search = sheet.body.put(input("Поиск по названию").financeFont(550).apply {
         background = FinanceStyle.inputBox()
         setHintTextColor(FinanceStyle.secondary)
     }, top = 6)
+    if (automatic != null) {
+        sheet.body.put(label("Подбирать по названию", 15, FinanceStyle.accent, align = Gravity.CENTER)
+            .financeFont(660).apply {
+                background = FinanceStyle.inputBox()
+                tap { automatic(); sheet.close() }
+            }, fill, 48.dp, top = 10)
+    }
     val grid = sheet.body.put(column(), top = 10)
     val columns = ((resources.configuration.screenWidthDp - 40) / 52).coerceIn(4, 8)
     fun render() {

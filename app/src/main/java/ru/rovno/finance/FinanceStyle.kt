@@ -9,7 +9,21 @@ import android.view.View
 import android.widget.TextView
 import java.math.BigDecimal
 
-// Finance-only palette. The other tabs continue to use their existing theme.
+// Shared chrome for the four secondary tabs. Home, history and chat keep their own styles.
+internal val Context.sectionStyle: Boolean
+    get() = when ((this as? MainActivity)?.page) {
+        Page.GOALS, Page.STATS, Page.DEBTS, Page.SETTINGS -> true
+        else -> false
+    }
+
+internal fun Context.sectionColor(color: Int) = if (!sectionStyle) color else when (color) {
+    blue -> FinanceStyle.accent
+    muted -> FinanceStyle.secondary
+    green -> FinanceStyle.mint
+    coral -> FinanceStyle.peach
+    else -> color
+}
+
 internal object FinanceStyle {
     val canvas = 0xff0f1014.toInt()
     val bar = 0xff1a1b22.toInt()

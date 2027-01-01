@@ -152,11 +152,11 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
         val panel = column().apply {
             gravity = Gravity.CENTER
             pad(20, 24)
-            put(icon(R.drawable.ic_shield, blue, 32, 60, tint(blue, 28)), 60.dp, 60.dp)
+            put(icon(R.drawable.ic_shield, FinanceStyle.accent, 32, 60, FinanceStyle.chip), 60.dp, 60.dp)
             put(label("Ровно", 26, ink, true, Gravity.CENTER), top = 14)
         }
         val prompt = panel.put(label("", 18, ink, true, Gravity.CENTER), top = 22)
-        val dots = panel.put(label("", 23, blue, true, Gravity.CENTER), top = 16)
+        val dots = panel.put(label("", 23, FinanceStyle.accent, true, Gravity.CENTER), top = 16)
         val status = panel.put(label("", 14, muted, false, Gravity.CENTER).apply { minLines = 2 }, top = 10)
         fun update() {
             prompt.text = when {
@@ -220,11 +220,12 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
                 val n = 3 * i + j + 1
                 val key = when (n) {
                     10 -> View(host)
-                    12 -> icon(R.drawable.ic_erase, blue, 24, 58, description = "Стереть цифру").apply {
+                    12 -> icon(R.drawable.ic_erase, FinanceStyle.accent, 24, 58, description = "Стереть цифру").apply {
                         tap { if (size > 0) code[--size] = 0; update() }
                     }
                     else -> label((n % 11).toString(), 24, ink, true, Gravity.CENTER).apply {
-                        background = shape(field, 20, stroke)
+                        background = shape(FinanceStyle.bar, 18, FinanceStyle.border)
+                        financeFont(660)
                         tap { enter(n % 11) }
                     }
                 }
@@ -247,6 +248,7 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
             },top=10)
         }
         gate = root.put(ScrollView(host).apply {
+            setBackgroundColor(FinanceStyle.canvas)
             isFillViewport = true
             addView(panel, fill, wrap)
         }, fill, fill)

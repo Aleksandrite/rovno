@@ -72,8 +72,9 @@ fun Context.label(value: CharSequence, size: Int = 15, color: Int = ink, bold: B
                   align: Int = Gravity.START or Gravity.CENTER_VERTICAL) = TextView(this).apply {
     textSize = size.toFloat()
     text = context.styledEmoji(value, textSize)
-    setTextColor(color)
+    setTextColor(context.sectionColor(color))
     typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+    if (context.sectionStyle) financeFont(if (bold) 710 else 550)
     gravity = align
     includeFontPadding = false
 }
@@ -126,16 +127,17 @@ fun Context.figure(value: String, size: Int, color: Int = ink, align: Int = Grav
         textSize = size.toFloat()
         includeFontPadding = false
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(color)
+        if (context.sectionStyle) financeFont(680)
+        setTextColor(context.sectionColor(color))
         gravity = align or Gravity.CENTER_VERTICAL
     }
 
 fun Context.icon(res: Int, color: Int, iconSize: Int, boxSize: Int = iconSize,
                  bg: Int = 0, description: String? = null) = ImageView(this).apply {
     setImageResource(res)
-    setColorFilter(color)
+    setColorFilter(context.sectionColor(color))
     contentDescription = description
-    if (bg != 0) background = shape(bg, boxSize / 2)
+    if (bg != 0) background = shape(if (context.sectionStyle && bg == tint(blue,24)) FinanceStyle.chip else bg, boxSize / 2)
     pad((boxSize - iconSize) / 2)
     scaleType = ImageView.ScaleType.FIT_CENTER
 }
@@ -146,20 +148,33 @@ fun Context.roundButton(res: Int, desc: String, action: () -> Unit, color: Int =
 fun Context.button(title: String, primary: Boolean = false, danger: Boolean = false, action: () -> Unit) =
     label(title, 16, if (primary) Color.WHITE else if (danger) coral else blue, true, Gravity.CENTER).apply {
         background = shape(if (primary) { if (danger) 0xffb53f48.toInt() else accent } else field, 15)
+        if (context.sectionStyle) {
+            financeFont(730)
+            setTextColor(when {
+                danger -> FinanceStyle.peach
+                primary -> 0xff191c32.toInt()
+                else -> FinanceStyle.accent
+            })
+            background = shape(when {
+                danger -> 0xff452f35.toInt()
+                primary -> FinanceStyle.accent
+                else -> FinanceStyle.chip
+            }, 16)
+        }
         minimumHeight = 50.dp
         pad(12, 12)
         tap(action)
     }
 
 fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) = row().apply {
-    background = shape(if(darkTheme) 0xff29292b.toInt() else 0xffe6e8ed.toInt(), 30)
+    background = if (context.sectionStyle) shape(0xff22232c.toInt(),16,FinanceStyle.border) else shape(if(darkTheme) 0xff29292b.toInt() else 0xffe6e8ed.toInt(), 30)
     pad(4)
     fun select(i: Int) {
         for (j in 0 until childCount) {
             val child = getChildAt(j) as TextView
             child.isSelected = i == j
-            child.setTextColor(if (i == j) ink else muted)
-            child.background = if (i != j) null else shape(if(darkTheme) 0xff505052.toInt() else surface, 26)
+            child.setTextColor(if (context.sectionStyle && i == j) FinanceStyle.accent else if (i == j) ink else context.sectionColor(muted))
+            child.background = if (i != j) null else if (context.sectionStyle) shape(0xff393b50.toInt(),12) else shape(if(darkTheme) 0xff505052.toInt() else surface, 26)
             child.pad(2, 6)
         }
     }
@@ -177,7 +192,7 @@ fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) 
     select(index)
 }
 
-fun Context.panel() = column().apply { background = shape(surface, 22, stroke) }
+fun Context.panel() = column().apply { background = if (context.sectionStyle) FinanceStyle.panel() else shape(surface, 22, stroke) }
 
 val palette = intArrayOf(0xff51c5dd.toInt(), 0xffff9879.toInt(), 0xff67d497.toInt(),
     0xffffb41f.toInt(), 0xffff902c.toInt(), 0xffb6cfdc.toInt(), 0xff9591ec.toInt(), 0xff60daca.toInt())

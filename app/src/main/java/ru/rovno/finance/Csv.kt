@@ -90,7 +90,8 @@ private fun decodeProducts(raw: String): List<Product> {
         val name = item.getString(0)
         require(name.isNotBlank())
         Product(name, requireNotNull(parseAmount(item.getString(1))), requireNotNull(parseAmount(item.getString(2))),
-            if (item.length() > 3) requireNotNull(parseAmount(item.getString(3))) else null)
+            if (!item.isNull(3)) requireNotNull(parseAmount(item.getString(3))) else null,
+            item.optString(4).takeIf { it in financeArt })
     }
 }
 
@@ -100,6 +101,7 @@ private fun encodeProducts(items: List<Product>): String {
     items.forEach {
         val line = JSONArray().put(it.name).put(it.quantity.exact()).put(it.price.exact())
         it.receiptCost?.let { value -> line.put(value.exact()) }
+        it.iconId?.let { id -> line.put(4, id) }
         array.put(line)
     }
     return array.toString()

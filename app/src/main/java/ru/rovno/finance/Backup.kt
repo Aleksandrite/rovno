@@ -74,6 +74,7 @@ internal fun Ledger.makeCopy(key: ByteArray, flags: Int): ByteArray {
             val order = if(table=="debt_event") " ORDER BY parent_id IS NOT NULL" else ""
             rawQuery("SELECT * FROM $table$order",null).use { c ->
                 val columns = c.columnNames.sorted()
+                    .filterNot { version < 18 && it == "product_icon" }
                     .filterNot { version < 17 && it in listOf("letter_colors", "card_color") }
                 out.writeUTF(columns.joinToString())
                 val indexes = columns.map { c.getColumnIndexOrThrow(it) }
@@ -107,7 +108,7 @@ internal fun readCopy(bytes: ByteArray, key: ByteArray, destination: Ledger? = n
     val schema = data.readInt()
     val info = CopyInfo(data.readLong(),data.readInt(),data.readUTF().toBigDecimal(),data.readInt())
     destination?.writableDatabase?.atomic {
-        require(version==17 && schema in 9..17)
+        require(version==18 && schema in 9..18)
         delete("debt_event","parent_id IS NOT NULL",null)
         for(table in tables.asReversed()) delete(table,null,null)
         for(table in tables) {
@@ -115,6 +116,7 @@ internal fun readCopy(bytes: ByteArray, key: ByteArray, destination: Ledger? = n
             if(schema<14 && table=="schedule") continue
             if(schema==9 && table in listOf("goal","deposit")) continue
             val columns = rawQuery("SELECT * FROM $table LIMIT 0",null).use { it.columnNames.sorted() }
+                .filterNot { schema < 18 && it == "product_icon" }
                 .filterNot { schema < 17 && it in listOf("letter_colors", "card_color") }
                 .filterNot { schema<15 && table=="schedule" && it=="sub" }
                 .filterNot { schema==10 && table=="goal" && it=="design" }

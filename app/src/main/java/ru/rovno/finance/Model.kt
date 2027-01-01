@@ -66,7 +66,7 @@ data class Card(val id: Long, val bank: String, val digits: String, val color: I
 }
 
 data class Product(val name: String, val quantity: BigDecimal, val price: BigDecimal,
-                   val receiptCost: BigDecimal? = null) {
+                   val receiptCost: BigDecimal? = null, val iconId: String? = null) {
     // A till can print a separate line total after discounts or weighing the item.
     val cost: BigDecimal get() = receiptCost ?: (quantity * price)
     fun description() = "${quantity.exact()} × ${price.rubles()}" +

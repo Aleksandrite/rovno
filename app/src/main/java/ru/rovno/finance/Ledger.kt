@@ -35,7 +35,7 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
 
 private const val CUSTOM_LIST = 2
 
-class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 17) {
+class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 18) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
@@ -61,7 +61,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         db.execSQL("CREATE INDEX by_category ON movement(category_id, occurred DESC, id DESC)")
         db.execSQL("""CREATE TABLE product (
             id INTEGER PRIMARY KEY, movement_id INTEGER NOT NULL REFERENCES movement(id) ON DELETE CASCADE,
-            title TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL)""")
+            title TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, product_icon TEXT)""")
         db.execSQL("CREATE INDEX by_movement ON product(movement_id)")
         // SQLite SUM would coerce decimals to floating point. Maintain exact subtotals on writes.
         db.execSQL("""CREATE TABLE subtotal (
@@ -149,6 +149,11 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         }
         if (oldVersion < 15) ensureMobileCategory(db)
         if (oldVersion < 16) db.createTileOrder()
+        if (oldVersion < 18) {
+            val columns = db.rawQuery("PRAGMA table_info(product)", null).readRows { getString(1) }
+            if (columns.isNotEmpty() && "product_icon" !in columns)
+                db.execSQL("ALTER TABLE product ADD COLUMN product_icon TEXT")
+        }
         if (oldVersion < 17) {
             fun missing(table: String, column: String) = db.rawQuery("SELECT * FROM $table LIMIT 0", null)
                 .use { it.getColumnIndex(column) < 0 }
@@ -420,6 +425,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             insertOrThrow("product", null, values("movement_id" to id, "title" to product.name,
                 "quantity" to product.quantity.exact(), "price" to product.price.exact()).apply {
                     product.receiptCost?.let { put("receipt_cost", it.exact()) }
+                    product.iconId?.let { put("product_icon", it) }
                 })
         }
         adjust(entry.category.id, YearMonth.from(entry.time).toString(), entry.amount)
@@ -436,10 +442,10 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     fun products(id: Long): List<Product> = readableDatabase.rawQuery(
-        "SELECT title, quantity, price, receipt_cost FROM product WHERE movement_id=? ORDER BY id",
+        "SELECT title, quantity, price, receipt_cost, product_icon FROM product WHERE movement_id=? ORDER BY id",
         arrayOf(id.toString())).readRows {
         Product(getString(0), getString(1).toBigDecimal(), getString(2).toBigDecimal(),
-            if (isNull(3)) null else getString(3).toBigDecimal())
+            if (isNull(3)) null else getString(3).toBigDecimal(), getString(4))
     }
 
     fun activeMonths(): List<YearMonth> = readableDatabase

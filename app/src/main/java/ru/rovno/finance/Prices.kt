@@ -53,7 +53,12 @@ private fun MainActivity.results(box: LinearLayout, items: List<PriceItem>, sear
             val point = cheap.firstOrNull() ?: item.points.last()
             box.divider(10)
             val entry = box.put(row().apply { pad(0, 7); tap { select(item) } }, top = 4)
-            entry.put(productIcon(item.kind), 36.dp, 36.dp)
+            entry.put(productIcon(item.kind, item.iconId).apply {
+                if (context.sectionStyle) {
+                    background = shape(0x18ffffff, 11, 0x26ffffff)
+                    pad(5)
+                }
+            }, 36.dp, 36.dp)
             val line = entry.put(column(), 0, wrap, 1f, left = 9)
             val row = line.put(row())
             row.put(label(item.title, 16, ink, true), 0, wrap, 1f)
@@ -83,7 +88,7 @@ internal fun MainActivity.priceList(box: LinearLayout) {
     val current = period
     val rows = column()
     var filter = ProductFilter()
-    val search = row().apply { pad(12, 12); background = shape(field, 14, stroke) }
+    val search = row().apply { pad(12, 12); background = FinanceStyle.inputBox() }
     search.put(icon(R.drawable.ic_search, muted, 20), 20.dp, 20.dp)
     val caption = search.put(label("Найти товар", 16, muted), 0, wrap, 1f, left = 10)
 
@@ -182,7 +187,7 @@ internal fun MainActivity.openPrice(name: String, origin: Sheet? = null) {
 private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range: Period?, origin: Sheet? = null, changed: (List<PriceItem>) -> Unit) {
     val sheet = Sheet(this, item.title)
     sheet.heading.compoundDrawablePadding = 10.dp
-    sheet.heading.setCompoundDrawablesRelativeWithIntrinsicBounds(item.kind.icon, 0, 0, 0)
+    sheet.heading.setCompoundDrawablesRelativeWithIntrinsicBounds(financeArt[item.iconId]?.drawable ?: item.kind.icon, 0, 0, 0)
     val body = sheet.body
     val today = LocalDate.now()
     val fresh = item.fresh(today)
@@ -197,7 +202,13 @@ private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range:
         fresh.isEmpty() -> "Для сравнения нужны покупки с магазином за последние 60 дней."
         else -> "Свежая цена только в одном магазине"
     }
-    sheet.text(range?.title ?: "Всё время · последние цены по магазинам")
+    if (sectionStyle) {
+        val latest = item.points.last()
+        val summaryBox = body.put(BalancePanel(this, finance=true).apply { pad(16) }, top=8)
+        summaryBox.put(label(range?.title ?: "Всё время", 14, muted))
+        summaryBox.put(figure(latest.price.money(), 28), top=4)
+        summaryBox.put(label(latest.store() + " · " + latest.at.format(dayFormat), 14, muted), top=4)
+    } else sheet.text(range?.title ?: "Всё время · последние цены по магазинам")
     if (item.points.size > 1) body.put(label(summary, 16, if (fresh.size > 1) green else muted).apply {
         background = shape(tint(if (fresh.size > 1) green else muted, 20), 14)
         pad(12)
@@ -324,7 +335,7 @@ private class PriceChart(host: MainActivity, val points: List<PricePoint>) : Vie
         fun x(i: Int) = 10.dp + (width - 20.dp) * (if (days == 0L) i.toFloat() / points.lastIndex
             else (points[i].at.toLocalDate().toEpochDay() - start).toFloat() / days)
         fun y(i: Int) = 32.dp + (height - 66.dp) * (if (span == 0f) .5f else 1f - (points[i].price - low).toFloat() / span)
-        pen.color = blue
+        pen.color = context.sectionColor(blue)
         pen.strokeWidth = 2.dp.toFloat()
         for (i in points.indices) {
             if (i > 0) {
@@ -334,7 +345,7 @@ private class PriceChart(host: MainActivity, val points: List<PricePoint>) : Vie
             canvas.drawCircle(x(i), y(i), 4.dp.toFloat(), pen)
         }
         pen.textSize = 13.dp.toFloat()
-        pen.color = muted
+        pen.color = context.sectionColor(muted)
         for (i in listOf(0, points.lastIndex)) {
             pen.textAlign = if (i == 0) Paint.Align.LEFT else Paint.Align.RIGHT
             val edge = if (i == 0) 0f else width.toFloat()

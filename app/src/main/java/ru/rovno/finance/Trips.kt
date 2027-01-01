@@ -50,7 +50,15 @@ internal fun Ledger.tripCities(): List<String> = readableDatabase.rawQuery(
     }.filter(String::isNotBlank).distinctBy { it.subKey() }.take(16)
 }
 
-internal class TripEditor(private val host: MainActivity, body: LinearLayout, old: Trip?) {
+internal fun Ledger.recentRoutes(categoryId: Long): List<Trip> =
+    readableDatabase.rawQuery("""SELECT route_number, route_from, route_to FROM expense_trip t
+        JOIN movement m ON m.id=t.movement_id WHERE m.category_id=? AND route_number<>''
+        GROUP BY route_number, route_from, route_to ORDER BY MAX(m.occurred) DESC LIMIT 20""",
+        arrayOf(categoryId.toString())).use { rows ->
+        buildList { while (rows.moveToNext()) add(Trip(rows.getString(0), rows.getString(1), rows.getString(2))) }
+    }
+
+internal class TripEditor(private val host: MainActivity, body: LinearLayout, old: Trip?, categoryId: Long) {
     private val number = host.input("Например, 284Б", old?.number.orEmpty(),limit=24)
     private var from = old?.from.orEmpty()
     private var to = old?.to.orEmpty()
@@ -78,6 +86,16 @@ internal class TripEditor(private val host: MainActivity, body: LinearLayout, ol
             pad(3, 6)
             setHintTextColor(FinanceStyle.secondary)
         }, 0, wrap, 1f, left = 8)
+        val recent = route.put(host.icon(R.drawable.ic_down, FinanceStyle.accent, 20, 42,
+            description = "Выбрать маршрут"), 42.dp, 46.dp)
+        recent.visibility = android.view.View.GONE
+        host.query({ recentRoutes(categoryId) }) { routes ->
+            if (routes.isNotEmpty()) {
+                recent.visibility = android.view.View.VISIBLE
+                recent.tap { pickRoute(routes) }
+                route.tap { pickRoute(routes) }
+            }
+        }
         host.entryLine(group, R.drawable.ic_location, "Направление").minimumHeight = 45.dp
         val citiesRow = group.put(host.row())
         citiesRow.put(start, 0, wrap, 1f)
@@ -104,8 +122,39 @@ internal class TripEditor(private val host: MainActivity, body: LinearLayout, ol
         end.text=to.ifEmpty { "Куда" }
     }
 
+    private fun pickRoute(routes: List<Trip>) {
+        val sheet = Sheet(host, "Выбрать маршрут", finance = true)
+        val field = sheet.body.put(host.input("Номер или город").financeFont().apply {
+            background = FinanceStyle.inputBox()
+        }, top = 10)
+        val group = host.choiceGroup(sheet.body)
+        fun choices() {
+            group.removeAllViews()
+            val current = read()
+            for (route in routes) {
+                if (route.fields.none { it.subKey().contains(field.value.subKey()) }) continue
+                host.choice(group, route.number, route == current,
+                    host.icon(R.drawable.ic_bus, FinanceStyle.accent, 22, 36),
+                    hint = route.direction.takeIf { it.isNotBlank() }) {
+                    number.setText(route.number)
+                    number.setSelection(number.length())
+                    from = route.from
+                    to = route.to
+                    render()
+                    sheet.close()
+                }
+            }
+            if (group.childCount == 0) group.put(host.label("Маршрут не найден", 15,
+                FinanceStyle.secondary).financeFont().apply { pad(14) })
+        }
+        field.watch { choices() }
+        choices()
+        sheet.show()
+    }
+
     private fun pick(first: Boolean) {
-        val sheet=Sheet(host,if (first) "Откуда" else "Куда")
+        val sheet = Sheet(host, if (first) "Откуда" else "Куда", finance = true,
+            overline = host.label("Направление", 14, FinanceStyle.accent).financeFont())
         fun select(value: String) {
             if (first) from=value else to=value
             if (to.isNotBlank() && from.subKey()==to.subKey()) to=""
@@ -113,13 +162,31 @@ internal class TripEditor(private val host: MainActivity, body: LinearLayout, ol
             render()
             sheet.close()
         }
-        val row=sheet.body.put(host.row())
-        val city=row.put(host.input("Название города",limit=60),0,wrap,1f)
-        row.put(host.button("Готово",true) {
-            if (city.value.isBlank()) city.invalid("Введите город") else select(city.value)
-        }, wrap,left=8)
-        sheet.option(if(first) "Не указывать" else "В пределах города",R.drawable.ic_close) { select("") }
-        for (name in cities) sheet.option(name,R.drawable.ic_location) { select(name) }
+        val current = if (first) from else to
+        val city = sheet.body.put(host.input("Название города", limit = 60).financeFont().apply {
+            background = FinanceStyle.inputBox()
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+            compoundDrawablesRelative.first()?.setTint(FinanceStyle.secondary)
+            compoundDrawablePadding = 10.dp
+        }, top = 12)
+        val group = host.choiceGroup(sheet.body)
+        fun choices() {
+            group.removeAllViews()
+            if (city.value.isBlank()) {
+                host.choice(group, if (first) "Не указывать" else "В пределах города", current.isBlank(),
+                    host.icon(R.drawable.ic_close, FinanceStyle.secondary, 18, 32)) { select("") }
+            }
+            val names = (listOf(current) + cities).filter(String::isNotBlank).distinctBy { it.subKey() }
+            for (name in names.filter { it.subKey().contains(city.value.subKey()) }) {
+                host.choice(group, name, current.subKey() == name.subKey(),
+                    host.icon(R.drawable.ic_location, FinanceStyle.accent, 21, 32)) { select(name) }
+            }
+            if (group.childCount == 0) group.put(host.label("Новый город · " + city.value, 15,
+                FinanceStyle.secondary).financeFont().apply { pad(14) })
+        }
+        city.watch { choices() }
+        choices()
+        sheet.financeAction("Готово") { select(city.value.ifBlank { current }) }
         sheet.show()
     }
 

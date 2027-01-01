@@ -35,6 +35,56 @@ import java.time.LocalDateTime
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
 class ScreensTest {
+    @Test fun productManualIconAndAutomaticReset() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click("Покупки")
+            val form = dialogRoot
+            form.click("Добавить товар")
+            val editor = dialogRoot
+            val fields = editor.all().filterIsInstance<EditText>().toList()
+            fun icon() = editor.all().filterIsInstance<FinanceGlass>().single().iconId
+            fields[0].setText("Сыр")
+            assertEquals("fin:cheese", icon())
+            fields[0].setText("Молоко")
+            assertEquals("fin:milk", icon())
+            fields[1].setText("2")
+            fields[2].setText("109,90")
+            capture(editor, "goods-auto")
+            editor.click("Выбрать значок товара")
+            capture(dialogRoot, "goods-gallery")
+            dialogRoot.click("Значок «Хлеб»")
+            await { dialogRoot === editor }
+            fields[0].setText("Молоко 3%")
+            assertEquals("fin:bread", icon())
+            editor.click("Выбрать значок товара")
+            dialogRoot.click("Подбирать по названию")
+            assertEquals("fin:milk", icon())
+            editor.click("Выбрать значок товара")
+            dialogRoot.click("Значок «Сыр»")
+            await { dialogRoot === editor }
+            capture(editor, "goods-manual", 320, 640)
+            editor.click("Добавить")
+            form.click("Молоко 3%")
+            assertTrue(dialogRoot.find("Значок · Сыр") != null)
+            dialogRoot.click("Сохранить")
+            form.click("Добавить расход")
+            await { dialogRootOrNull() == null }
+            Ledger(ctx).use { db ->
+                val saved = db.products(db.history().single().id).single()
+                assertEquals("fin:cheese", saved.iconId)
+                assertEquals("219.8", saved.cost.exact())
+                val analytics = db.priceItems().single()
+                assertEquals(ProductKind.MILK, analytics.kind)
+                assertEquals(saved.iconId, analytics.iconId)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+
     @Test fun pickerColorsAndTime() {
         val ctx = RuntimeEnvironment.getApplication()
         Ledger(ctx).use { db ->
@@ -672,7 +722,7 @@ class ScreensTest {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             val host=controller.get()
-            val today=java.time.LocalDate.of(2026,12,30)
+            val today=java.time.LocalDate.of(java.time.LocalDate.now().year,12,30)
             val data=Forecast(Period(java.time.YearMonth.from(today)),today,15000.toBigDecimal(),
                 "28530.14".toBigDecimal(),"60730.76".toBigDecimal(),List(20) { 900.toBigDecimal() },
                 listOf(180,4200,1200,1350,700,390,100).map { it.toBigDecimal() },
@@ -1268,7 +1318,10 @@ class ScreensTest {
             await { root.find("Режим расходов · Щедрый")!=null }
             assertNull(root.find("Свободных денег нет"))
             val expected=15000.toBigDecimal().divide(Period().month.lengthOfMonth().toBigDecimal(),2,java.math.RoundingMode.DOWN)
-            assertNotNull(root.find(expected.limitText()))
+            // Early in the month today's debit can cap the suggestion below the opening rate.
+            val remainingDays=Period().month.lengthOfMonth()-java.time.LocalDate.now().dayOfMonth+1
+            val available=(15000-1350).toBigDecimal().divide(remainingDays.toBigDecimal(),2,java.math.RoundingMode.DOWN)
+            assertNotNull(root.find(expected.min(available).limitText()))
             assertEquals(expected.exact(),ctx.forecastPrefs.getString(key+".rate",null))
         } finally { controller.pause().stop().destroy() }
     }
@@ -2911,7 +2964,7 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("Каждую неделю"))
         dialogRoot.click("Закрыть")
         root.click("Настройки")
-        await { root.find("Безопасность")!=null }
+        await { root.find("Вход и безопасность")!=null }
         assertNull(root.find("Регулярные операции"))
         controller.pause().stop().destroy()
     }
@@ -3013,6 +3066,51 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test @Config(qualifiers="ru-rRU-w320dp-h640dp-port-xhdpi")
+    fun periodMonthAndYearWheels() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click(host.period.title)
+            val wheels = dialogRoot.all().filterIsInstance<TimeWheel>().toList()
+            assertEquals(2, wheels.size)
+            assertEquals(12, wheels.first().count - 4)
+            assertEquals(9000, wheels.last().count - 4)
+            wheels.first().setSelectionFromTop(11, 0)
+            wheels.last().setSelectionFromTop(1028, 0)
+            capture(dialogRoot, "period-december")
+            assertTrue(wheels.first().left < wheels.last().left)
+            dialogRoot.click("Выбрать декабрь 2028")
+            await { root.find("Декабрь 2028") != null }
+            assertEquals(Period(java.time.YearMonth.of(2028,12)), host.period)
+            root.click(host.period.title)
+            dialogRoot.click("Год")
+            capture(dialogRoot, "period-year")
+            assertEquals(1, dialogRoot.all().filterIsInstance<TimeWheel>().count { it.isShown })
+            dialogRoot.click("Текущий год")
+            await { host.period == Period(yearMode=true) }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun savingsIllustrationsStopAtTarget() {
+        val context = RuntimeEnvironment.getApplication()
+        for (design in Design.entries) {
+            fun render(ratio: Float): Bitmap {
+                val view = SavingsIcon(context, design, ratio)
+                view.layout(0,0,200,160)
+                // A child draws into its parent canvas, which can be much larger than the icon.
+                val parent = Bitmap.createBitmap(480,640,Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(parent))
+                return Bitmap.createBitmap(parent,0,0,200,160)
+            }
+            assertFalse(render(0f).sameAs(render(.5f)))
+            assertFalse(render(.5f).sameAs(render(1f)))
+            assertTrue(render(1f).sameAs(render(3.25f)))
+        }
+    }
+
     @Test fun goalFlow() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         val root=controller.get().findViewById<View>(android.R.id.content)
@@ -3076,7 +3174,8 @@ class ScreensTest {
         dialogRoot.all().filterIsInstance<EditText>().first().setText("40000")
         dialogRoot.click("Отложить")
         await { root.find("140%")!=null }
-        capture(root,"extra-coins")
+        assertNotNull(root.find("Сверх цели 20 000 ₽"))
+        capture(root,"goal-excess")
         root.click("Пополнения · Путешествие")
         assertNotNull(dialogRoot.find("30 000 ₽"))
         dialogRoot.click("Закрыть")
@@ -3599,7 +3698,8 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("Выберите чек"))
         capture(dialogRoot, "choose-receipt")
         dialogRoot.click("Магнит")
-        await { dialogRootOrNull() != null && dialogRoot.find(milk) != null }
+        await { dialogRootOrNull() != null && dialogRoot.find("Редактировать") != null }
+        assertNotNull(dialogRoot.find(milk))
         assertNotNull(dialogRoot.find("84.99 ₽"))
         dialogRoot.click("Закрыть")
         root.click(milk)
@@ -4209,7 +4309,8 @@ class ScreensTest {
         capture(root, "year-card")
         root.click(host.period.title)
         dialogRoot.click("Месяц")
-        dialogRoot.click(months[host.period.month.monthValue-1])
+        capture(dialogRoot, "period-wheels")
+        dialogRoot.click("Выбрать " + host.period.copy(yearMode=false).title.lowercase(russian))
         await { root.find("3 000 ₽") != null }
         assertNull(root.find("12 000 ₽"))
         controller.pause().stop().destroy()
@@ -4560,6 +4661,13 @@ class ScreensTest {
         fields[0].setText("Сергей")
         fields[1].setText("12300.15")
         capture(dialogRoot,"new-debt")
+        val due = java.time.LocalDate.now().plusMonths(1)
+        dialogRoot.click(due.format(dateFormat))
+        capture(dialogRoot, "debt-deadline")
+        val chosen = due.withDayOfMonth(12)
+        dialogRoot.click(chosen.format(dateFormat))
+        dialogRoot.click("Выбрать " + chosen.format(dateFormat))
+        assertNotNull(dialogRoot.find(chosen.format(dateFormat)))
         dialogRoot.click("Добавить долг")
         await { root.find("Сергей") != null }
         root.click("Сергей")
@@ -5344,6 +5452,7 @@ class ScreensTest {
             inputs.first().setText("65")
             inputs.single { it.hint == "Например, 284Б" }.setText("284Б")
             form.click("Город")
+            capture(dialogRoot, "city-picker")
             dialogRoot.click("Саратов")
             form.click("Куда")
             dialogRoot.click("Энгельс")
@@ -5358,6 +5467,15 @@ class ScreensTest {
             assertEquals("284Б", edit.all().filterIsInstance<EditText>().single { it.hint == "Например, 284Б" }.value)
             assertNotNull(edit.find("Энгельс"))
             assertNotNull(edit.find("Саратов"))
+            await { edit.find("Выбрать маршрут")?.isShown == true }
+            edit.click("Поменять города местами")
+            edit.click("Выбрать маршрут")
+            capture(dialogRoot, "route-picker")
+            assertNotNull(dialogRoot.find("Энгельс → Саратов"))
+            dialogRoot.click("284Б")
+            assertEquals("Энгельс", edit.all().filterIsInstance<TextView>().first {
+                it.text == "Саратов" || it.text == "Энгельс"
+            }.text.toString())
         } finally { controller.pause().stop().destroy() }
     }
 

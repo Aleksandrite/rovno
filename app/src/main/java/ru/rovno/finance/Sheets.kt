@@ -13,7 +13,7 @@ import android.view.WindowManager
 import android.widget.*
 
 class Sheet(private val host: MainActivity, title: String, subtitle:String?=null, private val fullPage:Boolean=false, private val slideMs:Long=310L,
-            private val groupPanel:Boolean=false, private val finance:Boolean=false, overline:View?=null) {
+            private val groupPanel:Boolean=false, private val finance:Boolean=host.sectionStyle && !fullPage && !groupPanel, overline:View?=null) {
     private var closing=false
     internal var onClosing:(()->Unit)?=null
     internal var dismissAction:(()->Unit)?=null
@@ -425,7 +425,7 @@ fun MainActivity.choose(title: String, options: List<String>, current: Int,
     options.forEachIndexed { index, text ->
         val active = current == index
         val row = sheet.body.put(row().apply {
-            if (active) background = shape(tint(blue, 28), 14)
+            if (active) background = shape(tint(context.sectionColor(blue), 28), 14)
             pad(12, 14)
             tap { sheet.close(); onChoice(index) }
         })
@@ -439,7 +439,7 @@ fun MainActivity.choose(title: String, options: List<String>, current: Int,
 
 fun MainActivity.input(hintText: String, initial: String = "", decimal: Boolean = false,
                        lines: Int = 1, limit: Int? = null) = EditText(this).apply {
-    background = shape(field, 14, stroke)
+    background = if (context.sectionStyle) FinanceStyle.inputBox() else shape(field, 14, stroke)
     hint = hintText
     textSize = 16f
     setHintTextColor(muted)
@@ -457,6 +457,7 @@ fun MainActivity.input(hintText: String, initial: String = "", decimal: Boolean 
     }
     maxLines = lines
     if (limit != null) filters = arrayOf(InputFilter.LengthFilter(limit))
+    if (context.sectionStyle) financeFont(570)
     setText(initial)
     setSelection(length())
 }
@@ -473,7 +474,7 @@ fun MainActivity.picker(title: String, res: Int, onClick: () -> Unit) =
 
 fun MainActivity.picker(title: String, mark: ImageView, size: Int, onClick: () -> Unit): Pair<LinearLayout, TextView> {
     val item = row().apply {
-        background = shape(field, 14, stroke)
+        background = if (context.sectionStyle) FinanceStyle.inputBox() else shape(field, 14, stroke)
         minimumHeight = 50.dp
         pad(12, 12)
         tap(onClick)
