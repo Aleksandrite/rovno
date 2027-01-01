@@ -26,6 +26,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
 
     val money = EntryAmount(this, sheet, category, original?.amount?.exact().orEmpty())
     val amount = money.amount
+    val funding = if (kind==Kind.EXPENSE) FundingEditor(this, sheet, amount, original?.received) else null
     lateinit var fillReceipt: (ReceiptDetails) -> Unit
     var refreshProducts: () -> Unit = {}
     if (kind == Kind.EXPENSE || products.isNotEmpty()) {
@@ -196,7 +197,6 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         showGeotag(sheet, it) { sub }
         sheet.body.put(financeSwitch("Сохранить геометку", true), top = 4)
     }
-    val funding = if (kind==Kind.EXPENSE) FundingEditor(this, sheet, amount, original?.received) else null
     val note = entryComment(sheet.body, original?.comment.orEmpty())
     val action = if (original == null) "Добавить " + kind.singular.lowercase(russian) else "Сохранить"
     sheet.financeAction(action, money.keypad) {

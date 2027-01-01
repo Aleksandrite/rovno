@@ -5064,6 +5064,44 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun fundedPurchaseEnableOnExistingReceipt() {
+        val app = RuntimeEnvironment.getApplication()
+        val items = (1..12).map { Product("Товар $it", 1.toBigDecimal(), 10.toBigDecimal()) }
+        Ledger(app).use { db ->
+            val cat = db.categories().first { it.name == "Продукты" }
+            db.saveEntry(Entry(0, cat, 120.toBigDecimal(), LocalDateTime.now(), "Магазин", products = items))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.openHistoryCard()
+            await { root.find("Магазин") != null }
+            root.click("Магазин")
+            await { dialogRootOrNull() != null && dialogRoot.find("Редактировать") != null }
+            dialogRoot.click("Редактировать")
+            await { dialogRootOrNull() != null && dialogRoot.find("За чужой счёт") != null }
+            val form = dialogRoot
+            val toggle = form.find("За чужой счёт") as android.widget.CompoundButton
+            assertFalse(toggle.isChecked)
+            capture(form, "funded-existing", widthDp = 340, heightDp = 680)
+            val bounds = android.graphics.Rect()
+            assertTrue(toggle.getGlobalVisibleRect(bounds))
+            assertEquals(toggle.height, bounds.height())
+            toggle.performClick()
+            assertTrue(toggle.isChecked)
+            assertNotNull(form.find("Без остатка"))
+            form.click("Сохранить")
+            await { dialogRootOrNull() == null && root.find("За чужой счёт") != null }
+            Ledger(app).use { db ->
+                val saved = db.history().single()
+                assertEquals("120", saved.received?.exact())
+                assertEquals(items, db.products(saved.id))
+                assertEquals("0", db.report(Period()).selected.expense.exact())
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun fundedPurchaseAddAndEdit() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
@@ -5075,13 +5113,14 @@ class ScreensTest {
             val switch=form.find("За чужой счёт") as android.widget.CompoundButton
             switch.performClick()
             assertTrue(switch.isChecked)
-            val paid=form.all().filterIsInstance<EditText>().first { it.hint.toString().startsWith("Если пусто") }
+            val paid=form.all().filterIsInstance<EditText>().first { it.hint.toString().startsWith("По сумме чека") }
             paid.setText("100")
             form.click("Добавить расход")
             assertNotNull(paid.error)
             paid.setText("146")
+            assertNull(paid.error)
             assertNotNull(form.find("Остаток от покупки · +0.01 ₽"))
-            capture(form,"funded-purchase",bottom=true)
+            capture(form,"funded-purchase")
             form.click("Добавить расход")
             await { dialogRootOrNull()==null && root.find("0.01 ₽")!=null }
             root.openHistoryCard()
@@ -5094,6 +5133,7 @@ class ScreensTest {
             dialogRoot.click("Редактировать")
             await { dialogRootOrNull()!=null && dialogRoot.find("За чужой счёт")!=null }
             val editSwitch=dialogRoot.find("За чужой счёт") as android.widget.CompoundButton
+            capture(dialogRoot,"funded-edit")
             editSwitch.performClick()
             assertFalse(editSwitch.isChecked)
             dialogRoot.click("Сохранить")
