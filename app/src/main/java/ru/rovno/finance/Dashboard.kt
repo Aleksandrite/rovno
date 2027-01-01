@@ -6,6 +6,8 @@ import android.widget.LinearLayout
 import java.math.BigDecimal
 import java.time.YearMonth
 
+private val periodControl = Any()
+
 fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = null): LinearLayout = column().apply {
     setPadding(16.dp, 18.dp, 16.dp, 12.dp)
     val title = put(row())
@@ -20,7 +22,10 @@ fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = 
     if (withPeriod) {
         title.put(segment(listOf("Месяц", "Год"), if (period.yearMode) 1 else 0) {
             selectPeriod(period.copy(yearMode = it == 1))
-        }, 142.dp)
+        }, 142.dp).apply {
+            tag = periodControl
+            content.findViewWithTag<SegmentRow>(periodControl)?.let { (this as SegmentRow).continueFrom(it) }
+        }
         val picker = put(row(), top = 14)
         val choices = if (period.yearMode) active?.distinctBy { it.year } else active
         val index = choices?.indexOfFirst { if (period.yearMode) it.year == period.month.year else it == period.month }

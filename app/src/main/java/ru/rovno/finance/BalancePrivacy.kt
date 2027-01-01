@@ -23,12 +23,12 @@ internal class BalancePrivacy(private val host: MainActivity) : SensorEventListe
         listen()
     }
 
-    fun setHidden(value: Boolean) {
+    fun setHidden(value: Boolean, fromSettings: Boolean = false) {
         if (hidden == value) return
         prefs.edit().putBoolean("hidden", value).apply()
         listen()
         host.access.sheets.toList().forEach { it.privacyChanged?.invoke() }
-        if (!host.access.blocking) host.refresh(true)
+        if (!host.access.blocking && !fromSettings) host.refresh(true)
     }
 
     fun eye(color:Int=ink) = host.roundButton(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye,

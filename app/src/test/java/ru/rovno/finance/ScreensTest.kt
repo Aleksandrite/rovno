@@ -5270,6 +5270,95 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun settingsSwitchColorsFollowThumb() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click("Настройки")
+            await { root.find("Письменное подтверждение") != null }
+            ui.idleFor(Duration.ofMillis(350))
+            val toggle = root.find("Письменное подтверждение") as android.widget.Switch
+            val bitmap = Bitmap.createBitmap(toggle.width, toggle.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            fun sample(): Pair<Int, Int> {
+                toggle.draw(canvas)
+                val thumb = toggle.thumbDrawable.bounds
+                return thumb.left to bitmap.getPixel(thumb.centerX(), thumb.centerY())
+            }
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+            val before = sample()
+            toggle.performClick()
+            val frames = List(22) {
+                ui.idleFor(Duration.ofMillis(16))
+                sample()
+            }
+            assertSame(toggle, root.find("Письменное подтверждение"))
+            assertFalse(toggle.isChecked)
+            assertTrue(before.first > frames.last().first)
+            assertNotEquals(before.second, frames.last().second)
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue(frames.toString(), frames.map { it.first }.distinct().size > 3)
+                assertTrue(frames.toString(), frames.map { it.second }.distinct().size > 3)
+            }
+            bitmap.recycle()
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun historyFilterSlidesAndReversesWithoutDelayingSelection() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.openHistoryCard()
+            await { root.find("Все") != null }
+            ui.idleFor(Duration.ofMillis(350))
+            val bar = root.find("Все")!!.parent as SegmentRow
+            val transfers = bar.getChildAt(3) as TextView
+            val inactive = transfers.currentTextColor
+            assertEquals(0f, bar.position, .001f)
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+            transfers.performClick()
+            assertTrue(transfers.isSelected)
+            assertEquals(Kind.TRANSFER, host.historyFilter.kind)
+            val frames = List(5) {
+                ui.idleFor(Duration.ofMillis(16))
+                bar.position
+            }
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue(frames.toString(), frames.distinct().size >= 3)
+                assertTrue(frames.last() > 0f && frames.last() < 3f)
+                assertNotEquals(inactive, transfers.currentTextColor)
+                assertNotEquals(FinanceStyle.accent, transfers.currentTextColor)
+            }
+            bar.getChildAt(0).performClick()
+            assertNull(host.historyFilter.kind)
+            if (android.animation.ValueAnimator.areAnimatorsEnabled())
+                assertEquals(frames.last(), bar.position, .001f)
+            val back = List(20) {
+                ui.idleFor(Duration.ofMillis(16))
+                bar.position
+            }
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue(back.toString(), back.distinct().size >= 3)
+                assertTrue(back.toString(), back.zipWithNext().all { (a,b) -> a >= b })
+            }
+            assertEquals(0f, back.last(), .001f)
+            assertEquals(inactive, transfers.currentTextColor)
+            assertTrue(bar.getChildAt(0).isSelected)
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun historySearchCombinesFieldsAndRetainsFocus() {
         val ctx = RuntimeEnvironment.getApplication()
         val now = LocalDateTime.now().withNano(0)

@@ -83,6 +83,16 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun changeRequireWord(enabled: Boolean) {
+        preferences = preferences.copy(requireWord = enabled)
+        query({ setRequireWord(enabled) }, { refresh(true) }) {}
+    }
+
+    internal fun changeExpenseLocations(enabled: Boolean) {
+        preferences = preferences.copy(expenseLocations = enabled)
+        query({ setExpenseLocations(enabled) }, { refresh(true) }) {}
+    }
+
     internal fun changeStoreIcons(enabled: Boolean) {
         preferences = preferences.copy(storeIcons = enabled)
         query({ setStoreIcons(enabled) }, { refresh(true) }) {}

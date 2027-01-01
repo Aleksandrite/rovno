@@ -58,7 +58,8 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
     val titles = listOf("Категории", "Подкатегории", "Товары")
     val tabFont = label("", 15, ink, true).paint
     val widest = titles.maxOf { tabFont.measureText(it) }
-    val tabs = box.put(object : LinearLayout(this@analytics) {
+    val tabs = box.put(object : SegmentRow(this@analytics, 14) {
+        override fun titleAt(index: Int) = (getChildAt(index) as LinearLayout).getChildAt(0) as TextView
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = View.MeasureSpec.getSize(widthMeasureSpec)
             // Keep leftover pixels outside the tabs so all three hit areas match exactly.
@@ -76,14 +77,7 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
         }
     })
     tabs.background = shape(FinanceStyle.bar, 16)
-    fun selectTab() {
-        for (i in 0 until tabs.childCount) {
-            val tab = tabs.getChildAt(i) as LinearLayout
-            tab.isSelected = i == (if (statsProducts) 2 else if (statsBySubcategory) 1 else 0)
-            (tab.getChildAt(0) as TextView).setTextColor(if (tab.isSelected) FinanceStyle.accent else FinanceStyle.secondary)
-            tab.background = if (tab.isSelected) shape(0xff393b50.toInt(),14) else null
-        }
-    }
+    fun selectTab() = tabs.select(if (statsProducts) 2 else if (statsBySubcategory) 1 else 0)
     titles.forEachIndexed { index, text ->
         val tab = tabs.put(column(), 0, 48.dp, 1f)
         tab.put(label(text, 15, ink, true, Gravity.CENTER).apply { maxLines = 1 }, fill, 0, 1f)

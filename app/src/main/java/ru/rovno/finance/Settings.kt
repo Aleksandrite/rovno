@@ -32,7 +32,7 @@ fun MainActivity.settings(): View = header().apply {
     login.divider(14)
     val security = login
     security.put(financeSwitch("Скрывать суммы", privacy.hidden).apply {
-        setOnCheckedChangeListener { _, checked -> privacy.setHidden(checked) }
+        setOnCheckedChangeListener { _, checked -> privacy.setHidden(checked, fromSettings = true) }
     }, top = 6)
     security.put(label("Кнопка с глазом скрывает суммы на основных экранах. В деталях и при редактировании значения видны.", 14, muted))
     security.divider(14)
@@ -46,7 +46,7 @@ fun MainActivity.settings(): View = header().apply {
     security.put(label("Удаление категорий", 16, ink, true), top = 14)
     security.put(financeSwitch("Письменное подтверждение", preferences.requireWord).apply {
         setOnCheckedChangeListener { _, checked ->
-            query({ setRequireWord(checked) }, { refresh(true) }) { refresh(true) }
+            changeRequireWord(checked)
         }
     }, top = 10)
     security.put(label("Запрашивать слово «удалить». Сохранить ли записи, приложение спросит в любом случае.",
@@ -127,7 +127,7 @@ fun MainActivity.settings(): View = header().apply {
     locationHeading.put(icon(R.drawable.ic_location, blue, 22), 22.dp, 22.dp)
     locationHeading.put(financeSwitch("Геометки расходов", preferences.expenseLocations).apply {
         setOnCheckedChangeListener { _, checked ->
-            query({ setExpenseLocations(checked) }, { refresh(true) }) { refresh(true) }
+            changeExpenseLocations(checked)
         }
     }, 0, wrap, 1f, left = 10)
     location.put(label("Добавлять место покупки к новым расходам. Координаты хранятся на телефоне. При отключении прежние метки сохранятся.", 14, muted), top = 3)

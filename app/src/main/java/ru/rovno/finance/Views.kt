@@ -166,21 +166,13 @@ fun Context.button(title: String, primary: Boolean = false, danger: Boolean = fa
         tap(action)
     }
 
-fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit) = row().apply {
+fun Context.segment(options: List<String>, index: Int, onSelect: (Int) -> Unit): LinearLayout = SegmentRow(this).apply {
     background = if (context.sectionStyle) shape(0xff22232c.toInt(),16,FinanceStyle.border) else shape(if(darkTheme) 0xff29292b.toInt() else 0xffe6e8ed.toInt(), 30)
     pad(4)
-    fun select(i: Int) {
-        for (j in 0 until childCount) {
-            val child = getChildAt(j) as TextView
-            child.isSelected = i == j
-            child.setTextColor(if (context.sectionStyle && i == j) FinanceStyle.accent else if (i == j) ink else context.sectionColor(muted))
-            child.background = if (i != j) null else if (context.sectionStyle) shape(0xff393b50.toInt(),12) else shape(if(darkTheme) 0xff505052.toInt() else surface, 26)
-            child.pad(2, 6)
-        }
-    }
     options.forEachIndexed { i, option ->
         put(label(option, 14, ink, true, Gravity.CENTER).apply {
             minimumHeight = 34.dp
+            pad(2, 6)
             tap {
                 if (!isSelected) {
                     select(i)
