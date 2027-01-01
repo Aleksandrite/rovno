@@ -8,7 +8,8 @@ internal data class Receipt(
     val fiscal: Boolean = false,
     val printedConflict: BigDecimal? = null,
     val refund: Boolean = false,
-    val rounding: BigDecimal? = null
+    val rounding: BigDecimal? = null,
+    val details: ReceiptDetails = ReceiptDetails()
 ) {
     val subtotal = items.sumOf { it.cost }
     val mismatch = total != null && items.isNotEmpty() && total.compareTo(subtotal) != 0

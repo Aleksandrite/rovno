@@ -159,7 +159,7 @@ internal object PrintedReceipt {
             }
             if(vat || unpriced.containsMatchIn(line)) { previous="";continue }
             val simple=justPrice.matchEntire(line)
-            if(simple!=null && !many && !numbered && !raw.contains('%')) {
+            if(simple!=null && !many && (!numbered || index.containsMatchIn(line)) && !raw.contains('%')) {
                 val price=parseAmount(simple.groupValues[2])
                 val name=title(simple.groupValues[1])
                 if(price!=null && name.length>=3 && !name.any(Char::isDigit)) {

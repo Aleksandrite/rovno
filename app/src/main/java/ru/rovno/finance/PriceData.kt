@@ -77,6 +77,7 @@ internal fun Ledger.priceItems(): List<PriceItem> {
         while (it.moveToNext()) {
             val product = Product(it.getString(1), it.getString(4).toBigDecimal(), it.getString(5).toBigDecimal(),
                 it.getString(6)?.toBigDecimal())
+            if (product.name.isReceiptPlaceholder()) continue
             groups.getOrPut(it.getString(0)) { mutableListOf() }.add(PricePoint(product.name,
                 it.getString(2).trim(), LocalDateTime.parse(it.getString(3)), product.unitCost(), it.getString(7).isDiningName(), it.getLong(8), it.getString(9)))
         }
@@ -97,7 +98,7 @@ internal fun Ledger.regroup(items: List<PriceItem>, names: List<String>) = writa
 
 // Restrict editor hints to the requested title and confirmed aliases, excluding the edited purchase.
 internal fun Ledger.previousPrice(name: String, exclude: Long, at: LocalDateTime): BigDecimal? =
-    readableDatabase.rawQuery("""SELECT p.title,p.quantity,p.price,p.receipt_cost
+    if (name.isReceiptPlaceholder()) null else readableDatabase.rawQuery("""SELECT p.title,p.quantity,p.price,p.receipt_cost
         FROM product p JOIN movement m ON p.movement_id=m.id JOIN category c ON c.id=m.category_id
         WHERE c.kind='EXPENSE' AND m.id<>? AND m.occurred<=? AND p.title IN (
             SELECT ? UNION SELECT title FROM item_alias

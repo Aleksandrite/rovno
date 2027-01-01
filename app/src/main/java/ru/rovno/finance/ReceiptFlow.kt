@@ -10,7 +10,6 @@ import android.view.Gravity
 import android.widget.ProgressBar
 import java.io.File
 import java.io.IOException
-import java.math.BigDecimal
 import java.util.concurrent.Executors
 
 internal class ReceiptFlow(private val host: MainActivity) {
@@ -32,7 +31,7 @@ internal class ReceiptFlow(private val host: MainActivity) {
         line.put(host.icon(R.drawable.ic_scan, FinanceStyle.accent, 36), 36.dp, 36.dp)
         val text = line.put(host.column(), 0, wrap, 1f, left = 14)
         text.put(host.label("Один чек в кадре", 17).financeFont(690))
-        text.put(host.label("Включите в кадр товары, итог и QR-код.", 14, FinanceStyle.secondary).financeFont(540), top = 4)
+        text.put(host.label("Снимите весь чек или билет. Включите в кадр название, время, сумму и QR-код.", 14, FinanceStyle.secondary).financeFont(540), top = 4)
         if (host.samples.enabled) sheet.text("Автоотправка для обучения включена. Снимок будет отправлен после съёмки или выбора файла. Отключить можно в настройках.")
         val group = host.choiceGroup(sheet.body)
         fun source(title: String, icon: Int, camera: Boolean) {
@@ -161,7 +160,7 @@ internal class ReceiptFlow(private val host: MainActivity) {
         }
     }
 
-    private fun correct(text: String, qr: BigDecimal?, apply: (Receipt) -> Unit) {
+    private fun correct(text: String, code: String?, apply: (Receipt) -> Unit) {
         val edit = Sheet(host, "Текст чека", finance = true)
         edit.text("Каждый товар с новой строки. Например, «Яблоки 0.75 × 120.00 = 90.00».")
         val field = edit.body.put(host.input("Товары и итог", text, lines = 14, limit = 60000).financeFont(550).apply { background = FinanceStyle.inputBox() }, top = 12)
@@ -170,15 +169,16 @@ internal class ReceiptFlow(private val host: MainActivity) {
             else {
                 edit.close()
                 val value = field.value
-                review(ReceiptImage.Scan(value,null,parseReceipt(value,qr)), apply, manual = true)
+                review(ReceiptImage.Scan(value,code), apply, manual = true)
             }
         }
         edit.show()
     }
 
     private fun review(scan: ReceiptImage.Scan, apply: (Receipt) -> Unit,
-                       manual: Boolean = false) {
-        val result = scan.receipt
+                       manual: Boolean = false, oneConfirmed: Boolean = false) {
+        val check = ReceiptCheck(scan.receipt, scan.text, oneConfirmed)
+        val result = if (check.inferred != null) check.complete() else scan.receipt
         val sheet = Sheet(host, "Проверьте чек", finance = true)
         val total = result.total
         if (result.refund) {
@@ -203,6 +203,17 @@ internal class ReceiptFlow(private val host: MainActivity) {
             sheet.show()
             return
         }
+        val details = result.details
+        val ticket = details.kind == ReceiptKind.TRANSIT
+        sheet.text(details.kind.title)
+        details.store?.let { sheet.text("Магазин · $it") }
+        details.trip?.let {
+            if (it.number.isNotBlank()) sheet.text("Маршрут · ${it.number}")
+            if (it.direction.isNotBlank()) sheet.text("Направление · ${it.direction}")
+            if (it.to.isBlank()) sheet.text("Проверьте номер и направление в форме расхода.")
+        }
+        val stamp = listOfNotNull(details.date?.format(dateFormat), details.time?.format(clockFormat))
+        if (stamp.isNotEmpty()) sheet.text(stamp.joinToString(" · "))
         if (total != null) {
             sheet.text(when {
                 result.fiscal -> "Итог из QR-кода"
@@ -213,23 +224,46 @@ internal class ReceiptFlow(private val host: MainActivity) {
         if (result.rounding!=null) {
             sheet.text("Округление или скидка ${result.rounding.rubles()} учтены в стоимости самой дорогой позиции. Цена за единицу сохранена.")
         }
-        if (result.items.isNotEmpty()) {
-            if (!manual && scan.balanced)
-                sheet.text("Суммы сходятся. Проверьте названия и количество товаров.")
-            if (result.mismatch) {
-                sheet.body.put(host.label("Сумма товаров не совпала с итогом. Можно перенести только итог или исправить текст.", 15, coral), top = 14)
-            }
-            if (!result.mismatch) {
-                sheet.body.put(host.label("Товары · ${result.items.size}", 16).financeFont(680), top = 16)
-                val items = host.entryGroup(sheet.body, top = 8)
-                for (p in result.items) {
-                    if (items.childCount > 0) items.divider().setBackgroundColor(FinanceStyle.border)
-                    val row = items.put(host.row().apply { minimumHeight = 62.dp })
-                    row.put(host.productIcon(p), 36.dp, 36.dp)
-                    val info = row.put(host.column().apply { pad(0, 9) }, 0, wrap, 1f, left = 12)
-                    info.put(host.label(p.name, 15).financeFont(640))
-                    info.put(host.label(p.description(), 13, FinanceStyle.secondary).financeFont(540), top = 3)
+        if (!ticket) {
+            val count = check.expected?.let { " из $it" }.orEmpty()
+            sheet.text("Позиций · ${scan.receipt.items.size}$count на ${scan.receipt.subtotal.rubles()}")
+            if (check.inferred != null) {
+                val source = if (result.fiscal) "из QR-кода" else "из чека"
+                sheet.text("${check.inferred.name} · ${check.inferred.cost.rubles()}. Стоимость рассчитана по разнице с итогом $source. Проверьте перед сохранением.")
+            } else if (check.canComplete) {
+                val rest = requireNotNull(check.difference)
+                sheet.text("Не распределено ${rest.rubles()}. Введите товары по одному или оставьте остаток общей строкой «Нераспознанные товары».")
+                if (check.expected == null) {
+                    sheet.body.put(host.button("Пропущен один товар") {
+                        sheet.close()
+                        review(scan, apply, manual, oneConfirmed = true)
+                    }, top = 10)
                 }
+                sheet.body.put(host.button("Ввести товар и сумму") {
+                    host.productEditor(null, rest) { product ->
+                        sheet.close()
+                        review(scan.copy(receipt = result.copy(items = result.items + product)), apply, manual = true)
+                    }
+                }, top = 10)
+                sheet.body.put(host.button("Перенести с остатком · ${rest.rubles()}") {
+                    sheet.close()
+                    apply(check.complete())
+                }, top = 10)
+            } else if (result.mismatch) {
+                sheet.text("Сумма позиций превышает итог на ${requireNotNull(check.difference).abs().rubles()}. Проверьте цены и скидки.")
+            }
+        }
+        if (result.items.isNotEmpty()) {
+            if (!manual && scan.balanced && (check.expected == null || check.expected == result.items.size))
+                sheet.text("Суммы сходятся. Проверьте названия и количество товаров.")
+            val items = host.entryGroup(sheet.body, top = 8)
+            for (p in result.items) {
+                if (items.childCount > 0) items.divider().setBackgroundColor(FinanceStyle.border)
+                val row = items.put(host.row().apply { minimumHeight = 62.dp })
+                row.put(host.productIcon(p), 36.dp, 36.dp)
+                val info = row.put(host.column().apply { pad(0, 9) }, 0, wrap, 1f, left = 12)
+                info.put(host.label(p.name, 15).financeFont(640))
+                info.put(host.label(p.description(), 13, FinanceStyle.secondary).financeFont(540), top = 3)
             }
             if (total == null) sheet.body.put(host.label("Итог не найден. Список товаров может быть неполным.",15,coral),top=14)
             if (!result.mismatch) {
@@ -239,19 +273,26 @@ internal class ReceiptFlow(private val host: MainActivity) {
                     else host.confirm("Все товары на месте?", "Итог чека не найден. В расход попадёт сумма строк ${result.subtotal.rubles()}.", "Перенести") { transfer() }
                 }
             }
+        } else if (ticket) {
+            if (total == null) sheet.text("Стоимость проезда не найдена. Укажите сумму в форме расхода.")
+            sheet.financeAction(if (total == null) "Перенести поездку" else "Перенести поездку · ${total.rubles()}") {
+                sheet.close()
+                apply(result)
+            }
         } else {
             sheet.text(if (total == null) "Товары и сумма не найдены. Снимите QR-код крупнее или переснимите весь чек."
                 else "Товары не найдены. Для получения списка сфотографируйте весь чек вместе с названиями и ценами.")
         }
-        if (total != null && (result.items.isEmpty() || result.mismatch)) {
-            sheet.financeAction("Только сумма · ${total.rubles()}") {
+        if (!ticket && total != null && (result.items.isEmpty() || result.mismatch)) {
+            val title = if (details.store != null || details.time != null) "Без товаров" else "Только сумма"
+            sheet.financeAction("$title · ${total.rubles()}") {
                 sheet.close()
-                apply(Receipt(emptyList(), total, result.fiscal))
+                apply(result.copy(items = emptyList(), rounding = null))
             }
         }
         sheet.body.put(host.entryTool("Исправить текст", R.drawable.ic_edit), top = 12).tap {
             sheet.close()
-            correct(scan.text, result.total.takeIf { result.fiscal }, apply)
+            correct(scan.text, scan.code, apply)
         }
         sheet.body.put(host.entryTool("Сканировать заново", R.drawable.ic_scan), top = 10).tap {
             sheet.close()

@@ -127,7 +127,7 @@ internal object ReceiptImage {
     }
 
     data class Scan(val text: String, val code: String?,
-                    val receipt: Receipt = parseReceipt(text,code?.let(::qrTotal))) {
+                    val receipt: Receipt = ReceiptReader.enrich(parseReceipt(text,code?.let(::qrTotal)),text,code)) {
         val balanced = receipt.total != null && receipt.items.isNotEmpty() && !receipt.mismatch
     }
 
@@ -174,14 +174,14 @@ internal object ReceiptImage {
                 catch (_: Exception) { null }
                 catch (_: LinkageError) { null }
             if (text!=null || refundQr(qr)) {
-                val result=PrintedReceipt.read(text.orEmpty(),qr)
+                val result=ReceiptReader.enrich(PrintedReceipt.read(text.orEmpty(),qr),text.orEmpty(),qr)
                 if (result.total!=null || result.items.isNotEmpty() || result.refund) return Scan(text.orEmpty(),qr,result)
             }
         }
         fun recognize(photo: Bitmap): Scan {
             return try {
                 val text=read(photo).take(60000)
-                if(layout==null) Scan(text,qr) else Scan(text,qr,PrintedReceipt.read(text,qr))
+                if(layout==null) Scan(text,qr) else Scan(text,qr,ReceiptReader.enrich(PrintedReceipt.read(text,qr),text,qr))
             }
             catch (e: Exception) { if (qr != null) Scan("",qr) else throw e }
         }

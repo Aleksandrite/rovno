@@ -190,5 +190,12 @@ internal class TripEditor(private val host: MainActivity, body: LinearLayout, ol
         sheet.show()
     }
 
+    fun fill(trip: Trip) {
+        number.setText(trip.number)
+        from = trip.from
+        to = trip.to
+        render()
+    }
+
     fun read() = Trip(number.value,from,to).orNull()
 }

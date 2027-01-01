@@ -26,6 +26,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
 
     val money = EntryAmount(this, sheet, category, original?.amount?.exact().orEmpty())
     val amount = money.amount
+    lateinit var fillReceipt: (ReceiptDetails) -> Unit
     var refreshProducts: () -> Unit = {}
     if (kind == Kind.EXPENSE || products.isNotEmpty()) {
         val tools = sheet.body.put(row(), top = 12)
@@ -94,6 +95,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             receipts.start { result ->
                 if (!sheet.showing) return@start
                 fun load() {
+                    fillReceipt(result.details)
                     products.clear()
                     products.addAll(result.items)
                     renderProducts()
@@ -120,7 +122,9 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         refreshProducts = ::renderProducts
         renderProducts()
     }
-    val trip = if (category.isTravel() || original?.trip != null) TripEditor(this, sheet.body, original?.trip, category.id) else null
+    val tripBody = if (kind == Kind.EXPENSE) sheet.body.put(column()) else null
+    var trip = if (tripBody != null && (category.isTravel() || original?.trip != null))
+        TripEditor(this, tripBody, original?.trip, category.id) else null
     val details = entryGroup(sheet.body)
     var optionsCategory = category
     lateinit var subLabel: TextView
@@ -160,6 +164,32 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             timeLabel.text = it.format(clockFormat)
         }
     }
+    var scannedSub: String? = null
+    var scannedTrip: Trip? = null
+    fillReceipt = { fields ->
+        if (fields.date != null || fields.time != null) {
+            occurred = LocalDateTime.of(fields.date ?: occurred.toLocalDate(), fields.time ?: occurred.toLocalTime())
+            dateLabel.text = occurred.toLocalDate().label()
+            timeLabel.text = occurred.format(clockFormat)
+        }
+        if (sub.isBlank() || sub == scannedSub) {
+            val store = fields.store.orEmpty()
+            scannedSub = optionsCategory.subcategories.firstOrNull { it.key() == store.key() } ?: store
+            selectSub(scannedSub.orEmpty())
+        }
+        if (fields.trip != null && tripBody != null) {
+            if (trip == null) trip = TripEditor(this, tripBody, null, category.id)
+            trip?.fill(fields.trip)
+            scannedTrip = fields.trip
+        } else if (scannedTrip != null && trip?.read() == scannedTrip) {
+            trip?.fill(Trip("", "", ""))
+            scannedTrip = null
+            if (!category.isTravel()) {
+                tripBody?.removeAllViews()
+                trip = null
+            }
+        }
+    }
     val location = if (original == null && kind == Kind.EXPENSE && preferences.expenseLocations)
         ExpenseLocation(this, sheet, details) else null
     val keepLocation = original?.geotag?.let {
@@ -194,7 +224,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
     }
 }
 
-private fun MainActivity.productEditor(item: Product?, onSave: (Product) -> Unit) {
+internal fun MainActivity.productEditor(item: Product?, maximum: java.math.BigDecimal? = null, onSave: (Product) -> Unit) {
     val sheet = Sheet(this, if (item == null) "Новый товар" else "Изменить товар", finance = true)
     var manual = item?.iconId
     val summary = sheet.body.put(BalancePanel(this, finance = true).apply {
@@ -268,6 +298,7 @@ private fun MainActivity.productEditor(item: Product?, onSave: (Product) -> Unit
             name.value.isBlank() -> name.invalid("Введите название")
             quantity == null -> qty.invalid("Количество должно быть больше нуля")
             unitPrice == null -> price.invalid("Цена должна быть больше нуля")
+            maximum != null && quantity * unitPrice > maximum -> price.invalid("Осталось распределить ${maximum.rubles()}")
             printed != null && printed.value.isNotBlank() && parseAmount(printed.value) == null ->
                 printed.invalid("Укажите положительную стоимость")
             else -> {

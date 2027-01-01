@@ -4384,23 +4384,100 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    private fun scanText(host: MainActivity, target: View, text: String) {
+        host.receipts.readLayout = { text }
+        target.click("Сканировать чек")
+        dialogRoot.click("Выбрать изображение")
+        val request=shadowOf(host).nextStartedActivityForResult
+        val uri=Uri.parse("content://example/image.png")
+        shadowOf(host.contentResolver).registerInputStream(uri,javaClass.getResourceAsStream("/scan.png")!!)
+        host.onActivityResult(request.requestCode,android.app.Activity.RESULT_OK,android.content.Intent().setData(uri))
+        await(1200) { dialogRootOrNull()!=null && dialogRoot.find("Проверьте чек")!=null }
+    }
+
+    @Test fun scanConfirmSingleMissingItem() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Покупки")
+        val form = dialogRoot
+        scanText(host, form, "Хлеб 20.00\nИТОГ 50.00")
+        dialogRoot.click("Пропущен один товар")
+        assertNotNull(dialogRoot.find("Неизвестный товар"))
+        dialogRoot.click("Перенести товары · 50 ₽")
+        assertNotNull(form.find("Неизвестный товар"))
+        assertNotNull(form.find("50"))
+        form.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun scanKeepRemainder() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val host = controller.get()
+        val root = host.findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Покупки")
+        val form = dialogRoot
+        scanText(host, form, "Хлеб 20.00\nПозиций: 3\nИТОГ 50.00")
+        dialogRoot.click("Перенести с остатком · 30 ₽")
+        for (field in listOf("Хлеб","Нераспознанные товары","50"))
+            assertNotNull(field, form.find(field))
+        form.click("Добавить расход")
+        await { root.find("50 ₽") != null && dialogRootOrNull() == null }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun scanMissingItems() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Покупки")
+        val form = dialogRoot
+        scanText(controller.get(), form, "Хлеб 20.00\nПозиций: 3\nИТОГ 50.00")
+        assertNotNull(dialogRoot.find("Перенести с остатком · 30 ₽"))
+        dialogRoot.click("Ввести товар и сумму")
+        val fields = dialogRoot.all().filterIsInstance<EditText>().toList()
+        fields.first().setText("Сок")
+        fields.last().setText("10")
+        dialogRoot.click("Добавить")
+        assertNotNull(dialogRoot.find("Неизвестный товар"))
+        dialogRoot.click("Перенести товары · 50 ₽")
+        for (field in listOf("Хлеб","Сок","Неизвестный товар","50"))
+            assertNotNull(field, form.find(field))
+        form.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun scanStoreAndTicketFields() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val root = controller.get().findViewById<View>(android.R.id.content)
+        await { root.find("Покупки") != null }
+        root.click("Покупки")
+        val form = dialogRoot
+        scanText(controller.get(), form, "Магнит\n25.12.26 10:19:08\nХлеб 30.00\nИТОГ 30.00")
+        dialogRoot.click("Перенести товары · 30 ₽")
+        assertNotNull(form.find("Магнит"))
+        assertNotNull(form.find("10:19"))
+        assertNotNull(form.find("Хлеб"))
+        form.click("Закрыть")
+        root.click("Транспорт")
+        val fare = dialogRoot
+        scanText(controller.get(), fare, "Маршрут: 284-Б\nНаправление: Энгельс — Саратов\n26.12.26 08:31\nОплата картой 40.00")
+        dialogRoot.click("Перенести поездку · 40 ₽")
+        for (field in listOf("284-Б","Энгельс","Саратов","08:31","40"))
+            assertNotNull(field, fare.find(field))
+        fare.click("Закрыть")
+        controller.pause().stop().destroy()
+    }
+
     @Test fun mismatchCorrectionAndReplacingExistingItems() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val root = controller.get().findViewById<View>(android.R.id.content)
         await { root.find("Покупки") != null }
         root.click("Покупки")
         val form = dialogRoot
-        fun paste(text: String) {
-            val host = controller.get()
-            host.receipts.readLayout = { text }
-            form.click("Сканировать чек")
-            dialogRoot.click("Выбрать изображение")
-            val request=shadowOf(host).nextStartedActivityForResult
-            val uri=Uri.parse("content://example/image.png")
-            shadowOf(host.contentResolver).registerInputStream(uri,javaClass.getResourceAsStream("/scan.png")!!)
-            host.onActivityResult(request.requestCode,android.app.Activity.RESULT_OK,android.content.Intent().setData(uri))
-            await(1200) { dialogRootOrNull()!=null && dialogRoot.find("Проверьте чек")!=null }
-        }
+        fun paste(text: String) = scanText(controller.get(), form, text)
         paste("Хлеб 20.00\nИТОГ 30.00")
         assertNotNull(dialogRoot.find("Только сумма · 30 ₽"))
         assertNull(dialogRoot.find("Перенести товары · 20 ₽"))
@@ -4458,7 +4535,8 @@ class ScreensTest {
         await { dialogRoot.find("Проверьте чек") != null }
         assertNotNull(dialogRoot.find("Итог из QR-кода"))
         assertNull(dialogRoot.find("Сверить по QR-коду"))
-        dialogRoot.click("Только сумма · 125.7 ₽")
+        dialogRoot.click("Без товаров · 125.7 ₽")
+        assertNotNull(form.find("17:12"))
         assertNotNull(form.find("125.7"))
         assertTrue(File(host.cacheDir, "captures").listFiles().isNullOrEmpty())
         form.click("Закрыть")
