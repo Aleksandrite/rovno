@@ -11,6 +11,30 @@ import java.time.YearMonth
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class LedgerTest {
+    @Test fun upgradeFrom17PreservesReceiptAndAllowsProductIcon() {
+        val milk = Product("Молоко", 2.toBigDecimal(), 100.toBigDecimal(), "169.98".toBigDecimal())
+        val entry = Entry(0, expense, milk.cost, date, "Магнит", products = listOf(milk))
+        val id = ledger.saveEntry(entry)
+        // Recreate the product table as shipped in 2.2.29, without product_icon.
+        ledger.writableDatabase.apply {
+            execSQL("ALTER TABLE product RENAME TO product_new")
+            execSQL("""CREATE TABLE product (
+                id INTEGER PRIMARY KEY, movement_id INTEGER NOT NULL REFERENCES movement(id) ON DELETE CASCADE,
+                title TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, receipt_cost TEXT)""")
+            execSQL("INSERT INTO product SELECT id,movement_id,title,quantity,price,receipt_cost FROM product_new")
+            execSQL("DROP TABLE product_new")
+            execSQL("CREATE INDEX by_movement ON product(movement_id)")
+            version = 17
+        }
+        ledger.close()
+        ledger = Ledger(org.robolectric.RuntimeEnvironment.getApplication(), "test.db")
+        assertEquals(18, ledger.readableDatabase.version)
+        assertEquals(milk, ledger.products(id).single())
+        val marked = milk.copy(iconId = "fin:milk")
+        ledger.saveEntry(entry.copy(id = id, products = listOf(marked)))
+        assertEquals(marked, ledger.products(id).single())
+    }
+
     @Test fun pricesUseReceiptTotalsAndKeepAliasesReversible() {
         val db = ledger.writableDatabase
         db.execSQL("DROP TABLE item_alias")

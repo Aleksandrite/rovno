@@ -26,6 +26,11 @@ class BackupTest {
                 assertEquals(1, copy.preferences().defaultCard!!.color)
                 assertEquals(item, copy.products(id).single())
                 assertEquals(6, copy.categories().first { it.id == category.id }.letterColors["магазин"])
+                db.writableDatabase.version = 17
+                readCopy(db.makeCopy(key, 0), key, copy)
+                assertEquals(1, copy.preferences().defaultCard!!.color)
+                assertEquals(item.copy(iconId = null), copy.products(id).single())
+                assertEquals(6, copy.categories().first { it.id == category.id }.letterColors["магазин"])
                 db.writableDatabase.version = 16
                 readCopy(db.makeCopy(key, 0), key, copy)
                 assertEquals(0, copy.preferences().defaultCard!!.color)
