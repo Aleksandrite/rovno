@@ -30,7 +30,8 @@ internal class HistoryMatch(query: String, subcategory: String?) {
         if (sub != null && row.getString(3).subKey() != sub) return false
         if (text.isEmpty()) return true
         val route = row.trip()?.fields?.joinToString(" ").orEmpty()
-        val combined = (row.getString(8) + " " + row.getString(3) + " " + row.getString(4) + " " + route).searchKey()
+        val tag=if(row.isNull(row.getColumnIndexOrThrow("received"))) "" else "За чужой счёт "
+        val combined = (tag + row.getString(8) + " " + row.getString(3) + " " + row.getString(4) + " " + route).searchKey()
         if (terms.isEmpty()) return text in combined
         val words = word.findAll(combined).map { it.value }.toList()
         return terms.all { term -> words.any { it.startsWith(term) } }
@@ -51,7 +52,7 @@ internal fun Ledger.historyCursor(categoryId: Long?, kind: Kind?, period: Period
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
     if (repeatThrough != null) {
-        clauses += "c.kind IN ('EXPENSE','INCOME') AND c.archived=0 AND c.debt=0 AND d.movement_id IS NULL AND m.occurred<?"
+        clauses += "c.kind IN ('EXPENSE','INCOME') AND c.archived=0 AND c.debt=0 AND f.purchase_id IS NULL AND i.purchase_id IS NULL AND d.movement_id IS NULL AND m.occurred<?"
         args += repeatThrough.plusDays(1).toString()
     }
     if (movementId != null) {
@@ -78,8 +79,10 @@ internal fun Ledger.historyCursor(categoryId: Long?, kind: Kind?, period: Period
     }
     val where = if (clauses.isEmpty()) "" else "WHERE " + clauses.joinToString(" AND ")
     return readableDatabase.rawQuery("""SELECT m.id, m.amount, m.occurred, m.sub, m.note, m.card_label, c.*,
-        COALESCE(d.parent_id,d.movement_id) AS debt_id, g.*, t.*
+        COALESCE(d.parent_id,d.movement_id) AS debt_id, g.*, t.*, f.received, i.purchase_id AS source_purchase
         FROM movement m JOIN category c ON c.id=m.category_id LEFT JOIN debt_event d ON d.movement_id=m.id
+        LEFT JOIN purchase_funding f ON f.purchase_id=m.id
+        LEFT JOIN purchase_funding i ON i.income_id=m.id
         LEFT JOIN expense_trip t ON t.movement_id=m.id
         LEFT JOIN expense_location g ON g.movement_id=m.id $where
         ORDER BY m.occurred DESC, m.id DESC LIMIT $limit""", args.toTypedArray())
@@ -110,7 +113,9 @@ internal fun Ledger.readPage(categoryId: Long?, kind: Kind?, before: Entry?, lim
                 if (entries.size < limit) entries += row.entry()
                 if (day != previousDay) {
                     val type = Kind.valueOf(row.getString(7))
-                    days[day] = (days[day] ?: Totals()).add(type, row.getString(1).toBigDecimal())
+                    val current=days[day] ?: Totals()
+                    days[day] = if(row.isNull(row.getColumnIndexOrThrow("received")))
+                        current.add(type,row.getString(1).toBigDecimal()) else current
                 } else if (entries.size == limit) return HistoryPage(entries, days)
             }
         }

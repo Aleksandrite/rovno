@@ -14,7 +14,7 @@ import javax.crypto.*
 import javax.crypto.spec.*
 
 private val tables = listOf("category","card","preferences","movement","product","subtotal",
-    "category_plan","annual_plan","debt_event","preset","expense_location","expense_trip","item","item_alias","goal","deposit","schedule","tile_order")
+    "category_plan","annual_plan","debt_event","preset","expense_location","expense_trip","item","item_alias","goal","deposit","schedule","tile_order","purchase_funding")
 private const val LIMIT = 32 * 1024 * 1024
 internal const val DAY_MS = 86400000L
 internal val Context.copies get() = getSharedPreferences("backups",Context.MODE_PRIVATE)
@@ -34,9 +34,10 @@ internal fun parseKey(text: String): ByteArray = runCatching {
 internal data class CopyInfo(val time: Long, val rows: Int, val balance: BigDecimal, val flags: Int)
 private fun SQLiteDatabase.verifyTotals(): Pair<Int, BigDecimal> {
     val sums = mutableMapOf<Pair<Long,String>,BigDecimal>()
-    var count = 0
+    verifyFunding()
+    var count = rawQuery("SELECT count(*) FROM purchase_funding",null).use { it.moveToFirst(); it.getInt(0) }
     var balance = BigDecimal.ZERO
-    rawQuery("SELECT category_id,occurred,amount,kind FROM movement JOIN category ON category.id=movement.category_id",null).use {
+    rawQuery("SELECT category_id,occurred,amount,kind FROM accounted_movement m JOIN category ON category.id=m.category_id",null).use {
         while(it.moveToNext()) {
             val key = it.getLong(0) to it.getString(1).take(7)
             val amount = it.getString(2).toBigDecimal()
@@ -69,6 +70,7 @@ internal fun Ledger.makeCopy(key: ByteArray, flags: Int): ByteArray {
         out.writeUTF(totals.second.toPlainString())
         out.writeInt(flags)
         for (table in tables) {
+            if(version<19 && table=="purchase_funding") continue
             if(version<16 && table=="tile_order") continue
             if(version<14 && table=="schedule") continue
             val order = if(table=="debt_event") " ORDER BY parent_id IS NOT NULL" else ""
@@ -108,10 +110,11 @@ internal fun readCopy(bytes: ByteArray, key: ByteArray, destination: Ledger? = n
     val schema = data.readInt()
     val info = CopyInfo(data.readLong(),data.readInt(),data.readUTF().toBigDecimal(),data.readInt())
     destination?.writableDatabase?.atomic {
-        require(version==18 && schema in 9..18)
+        require(version==19 && schema in 9..19)
         delete("debt_event","parent_id IS NOT NULL",null)
         for(table in tables.asReversed()) delete(table,null,null)
         for(table in tables) {
+            if(schema<19 && table=="purchase_funding") continue
             if(schema<16 && table=="tile_order") continue
             if(schema<14 && table=="schedule") continue
             if(schema==9 && table in listOf("goal","deposit")) continue

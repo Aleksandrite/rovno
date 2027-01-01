@@ -21,7 +21,7 @@ internal fun Ledger.salaryInsight(data:Forecast):Insight {
     val start=end.minusMonths(3)
     val flows=(0L..2L).associate { start.plusMonths(it) to MonthFlow() }
     readableDatabase.rawQuery("""SELECT m.occurred,m.amount,c.kind,c.title,m.sub,c.debt
-        FROM movement m JOIN category c ON c.id=m.category_id
+        FROM accounted_movement m JOIN category c ON c.id=m.category_id
         WHERE m.occurred>=? AND m.occurred<? AND c.kind IN ('INCOME','EXPENSE')""",
         arrayOf(start.atDay(1).toString(),end.atDay(1).toString())).use { rows ->
         while(rows.moveToNext()) {
@@ -77,7 +77,7 @@ internal fun Ledger.salaryInsight(data:Forecast):Insight {
     return Insight("Зарплата и цели","$overview\n$caution\n$prompt",goals)
 }
 
-private data class Purchase(val item:Product, val shop:String, val day:LocalDate, val receipt:Long) {
+private data class Purchase(val item:Product, val shop:String, val day:LocalDate, val receipt:Long, val funded:Boolean) {
     val pack=item.name.packageSize()
     val standard=pack?.let { item.unitCost().divide(it.amount,6,RoundingMode.HALF_UP) }
     val family=pack?.let { productFamily(item.name,it.unit) }
@@ -103,8 +103,9 @@ private fun productFamily(name:String,unit:String):String? {
 internal fun Ledger.shoppingInsight(today:LocalDate):Insight {
     val purchases=mutableListOf<Purchase>()
     val since=today.minusDays(59)
-    readableDatabase.rawQuery("""SELECT p.title,p.quantity,p.price,p.receipt_cost,m.sub,m.occurred,m.id
+    readableDatabase.rawQuery("""SELECT p.title,p.quantity,p.price,p.receipt_cost,m.sub,m.occurred,m.id,f.purchase_id
         FROM movement m JOIN product p ON p.movement_id=m.id JOIN category c ON c.id=m.category_id
+        LEFT JOIN purchase_funding f ON f.purchase_id=m.id
         WHERE c.kind='EXPENSE' AND m.occurred>=? AND m.occurred<? ORDER BY m.occurred DESC,m.id DESC""",
         arrayOf(since.toString(),today.plusDays(1).toString())).use { rows ->
         while(rows.moveToNext()) {
@@ -112,21 +113,22 @@ internal fun Ledger.shoppingInsight(today:LocalDate):Insight {
             if(name.isReceiptPlaceholder()) continue
             val product=Product(name,rows.getString(1).toBigDecimal(),rows.getString(2).toBigDecimal(),
                 rows.getString(3)?.toBigDecimal())
-            purchases.add(Purchase(product,rows.getString(4).trim(),LocalDate.parse(rows.getString(5).take(10)),rows.getLong(6)))
+            purchases.add(Purchase(product,rows.getString(4).trim(),LocalDate.parse(rows.getString(5).take(10)),rows.getLong(6),!rows.isNull(7)))
         }
     }
     val question="Разобрать покупки"
     if(purchases.isEmpty()) return Insight(question,"За 60 дней нет покупок с названиями товаров. Добавьте чек или внесите товары вручную.")
-    val total=purchases.sumOf { it.item.cost }
+    val total=purchases.filterNot { it.funded }.sumOf { it.item.cost }
     val recent=purchases.filter { it.family!=null && it.shop.isNotBlank() }
         .distinctBy { it.shop.subKey() to it.item.name.subKey() }
     val cheapest=recent.groupBy { it.family }.mapValues { (_,items) -> items.minBy { requireNotNull(it.standard) } }
-    val groups=purchases.groupBy { it.item.name.subKey() }.values.sortedByDescending { rows -> rows.sumOf { it.item.cost } }
+    val groups=purchases.groupBy { it.item.name.subKey() }.values.sortedByDescending { rows -> rows.filterNot { it.funded }.sumOf { it.item.cost } }
     val options=groups.take(5).map { rows ->
         val last=rows.first()
-        val spent=rows.sumOf { it.item.cost }
-        val count=rows.distinctBy { it.receipt }.size
-        val locations=rows.groupBy { it.shop.ifBlank { "Без магазина" } }.entries.joinToString("\n") { (place,items) ->
+        val own=rows.filterNot { it.funded }
+        val spent=own.sumOf { it.item.cost }
+        val count=own.distinctBy { it.receipt }.size
+        val locations=rows.groupBy { it.shop.ifBlank { "Без магазина" } + if(it.funded) " (за чужой счёт)" else "" }.entries.joinToString("\n") { (place,items) ->
             "$place · количество ${items.sumOf { it.item.quantity }.exact()} · ${items.sumOf { it.item.cost }.moneyText()}"
         }
         val other=cheapest[last.family]
@@ -139,7 +141,7 @@ internal fun Ledger.shoppingInsight(today:LocalDate):Insight {
             Insight("Это необходимая покупка","Оставим её в бюджете. Можно сравнить цены при следующей покупке."),
             Insight("Что даст одна покупка реже?", "Если за те же 60 дней пропустить одну такую покупку, можно сэкономить в среднем ${spent.divide(count.toBigDecimal(),2,RoundingMode.DOWN).moneyText()}.",
                 speaker=SpendingMode.SAVE))
-        Insight(last.item.name,"За 60 дней на этот товар ушло ${spent.moneyText()}. Чеков — $count.\n$locations\n$comparison",actions)
+        Insight(last.item.name,"За 60 дней на этот товар ушло ${spent.moneyText()} своих денег. Личных чеков — $count.\n$locations\n$comparison",actions)
     }
     return Insight(question,"За 60 дней на товары с известными названиями ушло ${total.moneyText()}. Покажу до пяти самых затратных позиций. Какую разберём?",options)
 }

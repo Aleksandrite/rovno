@@ -12,6 +12,7 @@ class CsvException(message: String) : Exception(message)
 
 private val basicColumns = listOf("Дата", "Тип", "Категория", "Сумма", "Комментарий")
 private val columns = basicColumns + listOf("Подкатегория", "Карта", "Товары", "Значок", "Покупки")
+private const val FUNDED_COLUMN = "Получено на покупку"
 private val routeColumns = listOf("Номер маршрута", "Откуда", "Куда")
 private val timeFormat = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm[:ss]", russian)
     .withResolverStyle(ResolverStyle.STRICT)
@@ -145,7 +146,12 @@ fun readCsv(source: Reader): List<Entry> {
         val category = csvCategory(name, kind, field("Значок"), items.isNotEmpty() || field("Покупки") == "1")
         val trip = if (kind == Kind.EXPENSE && header.containsAll(routeColumns))
             Trip(field("Номер маршрута"),field("Откуда"),field("Куда")).orNull() else null
-        records.add(Entry(0, category, amount, time, field("Подкатегория"), field("Комментарий"), field("Карта"), items,trip=trip))
+        val received=field(FUNDED_COLUMN).takeIf { it.isNotBlank() }?.let {
+            val value=parseAmount(it) ?: error("Проверьте полученную сумму.")
+            if(kind!=Kind.EXPENSE || value<amount) error("Полученная сумма должна покрывать расход.")
+            value
+        }
+        records.add(Entry(0, category, amount, time, field("Подкатегория"), field("Комментарий"), field("Карта"), items,trip=trip,received=received))
     }
     return records
 }
@@ -162,18 +168,22 @@ private fun Writer.writeRow(fields: List<String>) {
 fun Ledger.exportCsv(writer: Writer): Int {
     writer.write("\uFEFF")
     val trips = readableDatabase.rawQuery("SELECT 1 FROM expense_trip LIMIT 1",null).use { it.moveToFirst() }
-    writer.writeRow(if (trips) columns + routeColumns else columns)
+    val funding=readableDatabase.rawQuery("SELECT 1 FROM purchase_funding LIMIT 1",null).use { it.moveToFirst() }
+    writer.writeRow(columns + (if(trips) routeColumns else emptyList()) +
+        (if(funding) listOf(FUNDED_COLUMN) else emptyList()))
     var last: Entry? = null
     var count = 0
     while (true) {
         val batch = history(before = last, limit = 250)
         if (batch.isEmpty()) break
         for (row in batch) {
+            if(row.purchaseId!=null) continue // Rebuilt from the purchase on import.
             val cat = row.category
             val extra = if (trips) row.trip?.fields ?: listOf("","","") else emptyList()
             writer.writeRow((listOf(row.time.format(timeFormat), cat.kind.singular, cat.name, row.amount.exact(),
                 row.comment, row.subcategory, row.card, encodeProducts(products(row.id)),
-                cat.icon, if (cat.shopping) "1" else "0") + extra).map(::protect))
+                cat.icon, if (cat.shopping) "1" else "0") + extra +
+                (if(funding) listOf(row.received?.exact().orEmpty()) else emptyList())).map(::protect))
             count++
         }
         last = batch.last()
@@ -185,10 +195,13 @@ fun Ledger.exportCsv(writer: Writer): Int {
 private val Category.csvKey get() = kind to name.trim().lowercase(russian)
 
 private fun Entry.matchKey() = listOf(category.kind.name, category.csvKey.second, amount.exact(),
-    time.toString(), comment, subcategory, card, encodeProducts(products)) + trip?.fields.orEmpty()
+    time.toString(), comment, subcategory, card, encodeProducts(products), received?.exact().orEmpty()) + trip?.fields.orEmpty()
 
 class ImportPreview(val additions: List<Entry>, val skipped: Int, val newCategories: Int) {
-    val totals = additions.fold(Totals()) { t, entry -> t.add(entry.category.kind, entry.amount) }
+    val totals = additions.fold(Totals()) { t, entry ->
+        if(entry.received==null) t.add(entry.category.kind,entry.amount)
+        else t.add(Kind.INCOME,requireNotNull(entry.changeAmount))
+    }
 }
 
 fun Ledger.previewImport(rows: List<Entry>): ImportPreview {
@@ -196,7 +209,7 @@ fun Ledger.previewImport(rows: List<Entry>): ImportPreview {
     val additions = mutableListOf<Entry>()
     // Compare multiplicities. Two identical cash purchases in the file are two records.
     for ((time, group) in rows.groupBy { it.time }) {
-        val existing = entriesAt(time).groupingBy { it.matchKey() }.eachCount().toMutableMap()
+        val existing = entriesAt(time).filter { it.purchaseId==null }.groupingBy { it.matchKey() }.eachCount().toMutableMap()
         for (row in group) {
             val key = row.matchKey()
             val remaining = existing[key] ?: 0

@@ -196,6 +196,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         showGeotag(sheet, it) { sub }
         sheet.body.put(financeSwitch("Сохранить геометку", true), top = 4)
     }
+    val funding = if (kind==Kind.EXPENSE) FundingEditor(this, sheet, amount, original?.received) else null
     val note = entryComment(sheet.body, original?.comment.orEmpty())
     val action = if (original == null) "Добавить " + kind.singular.lowercase(russian) else "Сохранить"
     sheet.financeAction(action, money.keypad) {
@@ -204,8 +205,9 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             amount.invalid("Введите сумму больше нуля")
             return@financeAction
         }
+        val received = if (funding?.enabled==true) funding.read(parsed) ?: return@financeAction else null
         val model = Entry(original?.id ?: 0L, category, parsed, occurred, sub, note.value, card, products.toList(),
-            trip = trip?.read())
+            trip = trip?.read(), received = received)
         fun save(point: Geotag?) {
             sheet.commit({ saveEntry(model.copy(geotag = point)) }) {
                 val target = Period(YearMonth.from(occurred), period.yearMode)

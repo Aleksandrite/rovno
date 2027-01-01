@@ -243,7 +243,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         if (this::entry.isInitialized && this.entry.id != entry.id) swipe.close(animate = false)
         this.entry = entry
         val category = entry.category
-        swipe.readOnly=category.kind.isTransfer
+        swipe.readOnly=category.kind.isTransfer || entry.purchaseId!=null
         boundTotals = totals
         header.visibility = if (totals != null) View.VISIBLE else View.GONE
         swipe.groupEdges(totals != null, lastOfDay)
@@ -261,10 +261,11 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
         direction.text = entry.trip?.direction
         direction.visibility = if (direction.text.isBlank()) View.GONE else View.VISIBLE
         caption.text = entry.time.format(clockFormat) + " · " + entry.card.ifBlank { "Без карты" }
-        note.visibility = if (entry.comment.isNotBlank()) View.VISIBLE else View.GONE
-        note.text = entry.comment
-        amount.text = host.amountText(if (category.kind.incoming) entry.amount else -entry.amount, true)
-        amount.setTextColor(if(category.kind.isTransfer) FinanceStyle.accent else category.kind.entryTint)
+        note.text = if(entry.received!=null) "За чужой счёт" else entry.comment
+        note.visibility = if (note.text.isNotBlank()) View.VISIBLE else View.GONE
+        amount.text = if(entry.received!=null) host.amountText(entry.amount)
+            else host.amountText(if (category.kind.incoming) entry.amount else -entry.amount, true)
+        amount.setTextColor(if(entry.received!=null) muted else if(category.kind.isTransfer) FinanceStyle.accent else category.kind.entryTint)
     }
 }
 
@@ -331,6 +332,12 @@ internal fun MainActivity.entryDetails(entry: Entry) {
     }
     detail(R.drawable.ic_card,"Карта",entry.card.ifBlank { "Без карты" })
     detail(R.drawable.ic_history,"Дата",entry.time.toLocalDate().historyDate())
+    entry.received?.let { received ->
+        sheet.text("За чужой счёт · Не в статистике")
+        detail(R.drawable.ic_in,"Получено",amountText(received))
+        detail(R.drawable.ic_out,"Потрачено",amountText(entry.amount))
+        detail(R.drawable.ic_in,"Остаток",amountText(received-entry.amount,true))
+    }
     entry.geotag?.let {
         showGeotag(sheet, it) { entry.subcategory }
         body.put(label("Уточнить место",14,blue,true,Gravity.CENTER).apply {
@@ -370,6 +377,20 @@ internal fun MainActivity.entryDetails(entry: Entry) {
             query({ debts(entry.debtId).single() }) { debtDetails(it) }
         }, top = 14)
     }
+    if (entry.purchaseId!=null) {
+        sheet.text("Остаток пересчитывается вместе с покупкой. Чтобы изменить сумму, откройте исходную запись.")
+        sheet.action("Открыть покупку") {
+            query({
+                historyCursor(null,null,null,null,1,movementId=entry.purchaseId).use { row ->
+                    if(row.moveToFirst()) row.entry().copy(products=products(entry.purchaseId)) else null
+                }
+            }) { purchase ->
+                if(sheet.showing && purchase!=null) { sheet.close(); entryDetails(purchase) }
+            }
+        }
+        sheet.show()
+        return
+    }
     if(cat.kind.isTransfer) {
         sheet.text("Перевод меняет доступный баланс и не входит в доходы и расходы. Отменить его можно в истории действующей цели.")
         sheet.action("К целям") { sheet.close(); go(Page.GOALS) }
@@ -382,9 +403,10 @@ internal fun MainActivity.entryDetails(entry: Entry) {
 }
 
 internal fun MainActivity.confirmDeletion(entry: Entry, details: Sheet? = null) {
-    if(entry.category.kind.isTransfer) return entryDetails(entry)
+    if(entry.category.kind.isTransfer || entry.purchaseId!=null) return entryDetails(entry)
     val sheet = Sheet(this, "Удалить запись?")
     sheet.text("${entry.category.name} · ${entry.amount.rubles()}")
+    if(entry.changeAmount?.signum()==1) sheet.text("Связанный доход «Остаток от покупки» тоже будет удалён.")
     val line = sheet.body.put(row(), top = 18)
     line.put(button("Нет") { sheet.close() }, 0, wrap, 1f)
     line.put(button("Да", primary = true, danger = true) {

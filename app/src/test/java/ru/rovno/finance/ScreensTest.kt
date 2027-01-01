@@ -5064,6 +5064,47 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun fundedPurchaseAddAndEdit() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root=controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Покупки")!=null }
+            root.click("Покупки")
+            val form=dialogRoot
+            form.all().filterIsInstance<EditText>().first().setText("145,99")
+            val switch=form.find("За чужой счёт") as android.widget.CompoundButton
+            switch.performClick()
+            assertTrue(switch.isChecked)
+            val paid=form.all().filterIsInstance<EditText>().first { it.hint.toString().startsWith("Если пусто") }
+            paid.setText("100")
+            form.click("Добавить расход")
+            assertNotNull(paid.error)
+            paid.setText("146")
+            assertNotNull(form.find("Остаток от покупки · +0.01 ₽"))
+            capture(form,"funded-purchase",bottom=true)
+            form.click("Добавить расход")
+            await { dialogRootOrNull()==null && root.find("0.01 ₽")!=null }
+            root.openHistoryCard()
+            await { root.find("За чужой счёт")!=null }
+            capture(root,"funded-history")
+            root.click("Остаток от покупки")
+            await { dialogRootOrNull()!=null && dialogRoot.find("Открыть покупку")!=null }
+            dialogRoot.click("Открыть покупку")
+            await { dialogRootOrNull()!=null && dialogRoot.find("За чужой счёт · Не в статистике")!=null }
+            dialogRoot.click("Редактировать")
+            await { dialogRootOrNull()!=null && dialogRoot.find("За чужой счёт")!=null }
+            val editSwitch=dialogRoot.find("За чужой счёт") as android.widget.CompoundButton
+            editSwitch.performClick()
+            assertFalse(editSwitch.isChecked)
+            dialogRoot.click("Сохранить")
+            await { dialogRootOrNull()==null && root.find("Остаток от покупки")==null }
+            Ledger(controller.get()).use { db ->
+                assertNull(db.history().single().received)
+                assertEquals("145.99",db.report(Period()).selected.expense.exact())
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun screensAndPurchase() {
         val today = LocalDateTime.now().withHour(14).withMinute(12)
         Ledger(RuntimeEnvironment.getApplication()).use { db ->

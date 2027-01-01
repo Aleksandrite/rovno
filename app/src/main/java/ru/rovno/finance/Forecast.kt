@@ -223,12 +223,12 @@ internal fun Ledger.forecast(period:Period,report:Report,limit:BigDecimal?,today
     // Count purchases, including several on the same day. An earlier completed
     // period with actual spending also unlocks the extended discussion.
     val historyReady=readableDatabase.rawQuery(
-        """SELECT m.occurred FROM movement m JOIN category c ON c.id=m.category_id
+        """SELECT m.occurred FROM accounted_movement m JOIN category c ON c.id=m.category_id
            WHERE c.kind='EXPENSE' AND c.debt=0 AND m.occurred<? ORDER BY m.occurred LIMIT 7""",
         arrayOf(today.plusDays(1).toString())
     ).use { it.count>=7 || (it.moveToFirst() && it.getString(0)<periodStart.toString()) }
     readableDatabase.rawQuery(
-        """SELECT substr(m.occurred,1,10),m.amount,c.kind,m.category_id,m.note,m.sub FROM movement m
+        """SELECT substr(m.occurred,1,10),m.amount,c.kind,m.category_id,m.note,m.sub FROM accounted_movement m
            JOIN category c ON c.id=m.category_id
            WHERE m.occurred>=? AND m.occurred<? AND
            (c.kind='EXPENSE' OR (m.occurred>=? AND c.kind IN ('INCOME','RETURN')))""",

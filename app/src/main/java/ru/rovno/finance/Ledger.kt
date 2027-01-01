@@ -35,7 +35,7 @@ private inline fun <T> Cursor.readRows(read: Cursor.() -> T): List<T> = use {
 
 private const val CUSTOM_LIST = 2
 
-class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 18) {
+class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(context, name, null, 19) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
@@ -98,6 +98,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
         db.createGoals()
         db.createSchedules()
         db.createTileOrder()
+        db.createFunding()
     }
 
     private fun createAnnualPlans(db: SQLiteDatabase) {
@@ -113,6 +114,7 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 19) db.createFunding()
         if (oldVersion < 10) db.createGoals()
         else if (oldVersion == 10) db.execSQL("ALTER TABLE goal ADD COLUMN design TEXT NOT NULL DEFAULT 'PIG'")
         if (oldVersion in 10..11) db.execSQL("ALTER TABLE goal ADD COLUMN slot INTEGER NOT NULL DEFAULT -1")
@@ -311,7 +313,15 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
             ON d.movement_id=m.id WHERE m.category_id=? LIMIT 1""", key).use { it.moveToFirst() }) {
             throw UserError("В категории есть долги или возвраты. Оставьте записи либо удалите их во вкладке «Долги».")
         }
-        if (eraseHistory) delete("category", "id=?", key)
+        if (eraseHistory) {
+            if (rawQuery("""SELECT 1 FROM purchase_funding f JOIN movement i ON i.id=f.income_id
+                WHERE i.category_id=? LIMIT 1""", key).use { it.moveToFirst() })
+                throw UserError("В категории есть остатки от покупок. Сохраните историю или измените исходные покупки.")
+            val funded=rawQuery("""SELECT f.purchase_id FROM purchase_funding f
+                JOIN movement m ON m.id=f.purchase_id WHERE m.category_id=?""",key).readRows { getLong(0) }
+            funded.forEach { removeContribution(it) }
+            delete("category", "id=?", key)
+        }
         else update("category", values("archived" to true), "id=?", key)
     }
 
@@ -386,6 +396,21 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     private fun SQLiteDatabase.removeContribution(id: Long) {
+        val key=arrayOf(id.toString())
+        if (rawQuery("SELECT 1 FROM purchase_funding WHERE income_id=?",key).use { it.moveToFirst() })
+            throw UserError("Измените исходную покупку. Остаток пересчитается автоматически.")
+        // Both changes are inside the caller's transaction, including category erasure.
+        rawQuery("SELECT income_id FROM purchase_funding WHERE purchase_id=?",key).use { row ->
+            if (row.moveToFirst()) {
+                val income=if(row.isNull(0)) null else row.getLong(0)
+                delete("purchase_funding","purchase_id=?",key)
+                if (income!=null) {
+                    removeContribution(income)
+                    delete("movement","id=?",arrayOf(income.toString()))
+                }
+                return
+            }
+        }
         rawQuery("SELECT category_id, occurred, amount FROM movement WHERE id=?", arrayOf(id.toString())).use {
             check(it.moveToFirst())
             adjust(it.getLong(0), it.getString(1).take(7), -it.getString(2).toBigDecimal())
@@ -393,6 +418,11 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     }
 
     fun saveEntry(entry: Entry): Long = writableDatabase.atomic {
+        require(entry.purchaseId==null)
+        if (entry.received!=null) {
+            require(entry.category.kind==Kind.EXPENSE && !entry.category.debt && entry.debtId==null)
+            if(entry.received<entry.amount) throw UserError("Получено меньше стоимости покупки")
+        }
         require(entry.amount.signum() > 0 && entry.time.year in 1000..9999)
         require(entry.geotag == null || (entry.category.kind == Kind.EXPENSE &&
             !entry.category.debt && entry.debtId == null))
@@ -428,7 +458,21 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
                     product.iconId?.let { put("product_icon", it) }
                 })
         }
-        adjust(entry.category.id, YearMonth.from(entry.time).toString(), entry.amount)
+        val period=YearMonth.from(entry.time).toString()
+        if (entry.received==null) adjust(entry.category.id,period,entry.amount)
+        else {
+            val funding=values("purchase_id" to id,"received" to entry.received.exact())
+            val change=requireNotNull(entry.changeAmount)
+            if(change.signum()>0) {
+                val category=changeCategory()
+                val income=insertOrThrow("movement",null,values("category_id" to category,
+                    "amount" to change.exact(),"occurred" to entry.time.withNano(0).toString(),
+                    "sub" to CHANGE_TITLE,"note" to "","card_label" to entry.card))
+                adjust(category,period,change)
+                funding.put("income_id",income)
+            }
+            insertOrThrow("purchase_funding",null,funding)
+        }
         id
     }
 
@@ -497,11 +541,15 @@ class Ledger(context: Context, name: String = "rovno.db") : SQLiteOpenHelper(con
     internal fun Cursor.entry() = Entry(getLong(0), category(6), getString(1).toBigDecimal(),
         LocalDateTime.parse(getString(2)), getString(3), getString(4), getString(5),
         debtId = getColumnIndex("debt_id").takeIf { it >= 0 && !isNull(it) }?.let { getLong(it) },
-        geotag = geotag(), trip = trip())
+        geotag = geotag(), trip = trip(),
+        received = getColumnIndex("received").takeIf { it>=0 && !isNull(it) }?.let { getString(it).toBigDecimal() },
+        purchaseId = getColumnIndex("source_purchase").takeIf { it>=0 && !isNull(it) }?.let { getLong(it) })
 
     internal fun entriesAt(time: LocalDateTime): List<Entry> = readableDatabase.rawQuery(
-        """SELECT m.id, m.amount, m.occurred, m.sub, m.note, m.card_label, c.*, g.*, t.*
+        """SELECT m.id, m.amount, m.occurred, m.sub, m.note, m.card_label, c.*, g.*, t.*, f.received, i.purchase_id AS source_purchase
             FROM movement m JOIN category c ON c.id=m.category_id
+            LEFT JOIN purchase_funding f ON f.purchase_id=m.id
+            LEFT JOIN purchase_funding i ON i.income_id=m.id
             LEFT JOIN expense_trip t ON t.movement_id=m.id
             LEFT JOIN expense_location g ON g.movement_id=m.id WHERE m.occurred=?""",
         arrayOf(time.toString())).readRows { entry() }.map { it.copy(products = products(it.id)) }

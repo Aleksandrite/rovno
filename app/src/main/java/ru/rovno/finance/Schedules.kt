@@ -96,7 +96,7 @@ internal fun Ledger.advance(s:Schedule, skip:Boolean=false, time:LocalTime=Local
     val changed=update("schedule",values("due" to s.next().toString()),"id=? AND due=?",
         arrayOf(s.id.toString(),s.due.toString()))
     if(changed==0 || skip) return@atomic
-    val exists=rawQuery("""SELECT note,sub FROM movement WHERE category_id=? AND amount=?
+    val exists=rawQuery("""SELECT note,sub FROM accounted_movement WHERE category_id=? AND amount=?
         AND occurred>=? AND occurred<?""",arrayOf(s.category.id.toString(),s.amount.exact(),s.due.toString(),s.due.plusDays(1).toString())).use {
         var found=false
         while(it.moveToNext() && !found) {
@@ -126,7 +126,7 @@ internal fun Ledger.runSchedules(today:LocalDate=LocalDate.now()):List<Schedule>
 internal fun Ledger.subscriptionIdeas(today:LocalDate=LocalDate.now()):List<Schedule> {
     val rules=schedules()
     val entries=history(kind=Kind.EXPENSE,limit=1500).filter {
-        !it.category.debt && !it.category.archived && it.time.toLocalDate()<=today &&
+        it.received==null && !it.category.debt && !it.category.archived && it.time.toLocalDate()<=today &&
             it.time.toLocalDate()>=today.minusMonths(5) && (it.comment.isNotBlank() || it.subcategory.isNotBlank())
     }
     fun Entry.payee()=comment.ifBlank { subcategory }.trim()

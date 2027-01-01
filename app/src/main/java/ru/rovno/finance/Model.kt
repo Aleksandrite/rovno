@@ -77,7 +77,8 @@ data class Entry(
     val id: Long, val category: Category, val amount: BigDecimal, val time: LocalDateTime,
     val subcategory: String = "", val comment: String = "", val card: String = "",
     val products: List<Product> = emptyList(), val debtId: Long? = null,
-    val geotag: Geotag? = null, val trip: Trip? = null
+    val geotag: Geotag? = null, val trip: Trip? = null,
+    val received: BigDecimal? = null, val purchaseId: Long? = null
 )
 
 internal val Entry.subLabel get() = trip?.description(subcategory) ?: subcategory

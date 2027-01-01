@@ -31,7 +31,7 @@ internal class SubcategoryReport {
 internal fun Ledger.subcategoryReport(period: Period): SubcategoryReport {
     val report = SubcategoryReport()
     readableDatabase.rawQuery("""SELECT c.kind, m.category_id, m.sub, m.amount
-        FROM movement m JOIN category c ON c.id=m.category_id
+        FROM accounted_movement m JOIN category c ON c.id=m.category_id
         WHERE m.occurred>=? AND m.occurred<? ORDER BY m.occurred DESC,m.id DESC""",
         period.bounds()).use { rows ->
         while (rows.moveToNext()) report.add(Kind.valueOf(rows.getString(0)), rows.getLong(1),

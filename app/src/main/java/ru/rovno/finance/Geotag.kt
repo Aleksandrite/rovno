@@ -65,7 +65,7 @@ internal data class ExpensePoint(val entryId: Long, val categoryId: Long, val ti
 
 internal fun Ledger.expensePoints(period: Period): List<ExpensePoint> {
     return readableDatabase.rawQuery("""SELECT m.id, m.category_id, m.occurred, m.amount, m.sub, g.*
-        FROM movement m JOIN expense_location g ON g.movement_id=m.id
+        FROM accounted_movement m JOIN expense_location g ON g.movement_id=m.id
         JOIN category c ON c.id=m.category_id
         WHERE c.kind='EXPENSE' AND m.occurred>=? AND m.occurred<?
         ORDER BY m.occurred DESC, m.id DESC""", period.bounds()).use { cursor ->
@@ -79,7 +79,7 @@ internal fun Ledger.expensePoints(period: Period): List<ExpensePoint> {
 
 internal fun Ledger.mappedEntry(id: Long): Entry? =
     readableDatabase.rawQuery("""SELECT m.id, m.amount, m.occurred, m.sub, m.note, m.card_label, c.*, g.*, t.*
-        FROM movement m JOIN category c ON c.id=m.category_id
+        FROM accounted_movement m JOIN category c ON c.id=m.category_id
         LEFT JOIN expense_trip t ON t.movement_id=m.id
         JOIN expense_location g ON g.movement_id=m.id WHERE m.id=?""", arrayOf(id.toString())).use {
         if (it.moveToFirst()) it.entry().copy(products = products(id)) else null
