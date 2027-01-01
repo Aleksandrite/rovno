@@ -15,7 +15,7 @@ private fun MainActivity.mapPanel(map: ExpenseMapView): View = FrameLayout(this)
     fun control(symbol:String,desc:String,action:()->Unit) {
         controls.put(label(symbol,23,ink,true,Gravity.CENTER).apply {
             contentDescription = desc
-            background = shape(tint(surface,242),14,stroke)
+            background = shape(tint(if (context.sectionStyle) FinanceStyle.bar else surface,242),14,stroke)
             tap(action)
         },42.dp,42.dp,top=6)
     }
@@ -104,7 +104,12 @@ internal fun MainActivity.mapScreen(report: Report, active: List<YearMonth>, poi
             (frame.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
                 leftMargin=12.dp; rightMargin=12.dp
             }
-            val amount=put(row().apply { pad(18,13); tap { purchases(visible,cats) } })
+            val amount=put(row().apply {
+                background = FinanceStyle.panel()
+                pad(16,12)
+                tap { purchases(visible,cats) }
+            }, top=10, left=12)
+            (amount.layoutParams as android.widget.LinearLayout.LayoutParams).rightMargin=12.dp
             val summary=amount.put(column(),0,wrap,1f)
             summary.put(label("С геометками · ${visible.size}",13,muted,true))
             summary.put(figure(amountText(visible.sumOf { it.amount }),22),top=4)

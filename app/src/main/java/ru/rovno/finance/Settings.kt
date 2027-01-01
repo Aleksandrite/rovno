@@ -13,12 +13,12 @@ fun MainActivity.toggle(title: String, enabled: Boolean) = Switch(this).apply {
 }
 
 fun MainActivity.settings(): View = header().apply {
-    fun section(name: String) = put(panel().apply {
-        pad(16, 16)
-        put(label(name, 19, ink, true))
-    }, top = 14)
+    fun section(name: String): android.widget.LinearLayout {
+        put(label(name, 18, ink, true), top=19, left=3)
+        return put(panel().apply { pad(16, 14) }, top=9)
+    }
 
-    val login = section("Вход")
+    val login = section("Вход и безопасность")
     val hasPin = access.store.enabled
     login.put(label(if (hasPin) "PIN-код запрашивается при запуске и возврате в приложение."
         else "Защитите вход в приложение кодом из шести цифр.", 14, muted), top = 8)
@@ -29,13 +29,14 @@ fun MainActivity.settings(): View = header().apply {
         access.show(PinAction.DISABLE)
     }, top = 8)
 
-    val security = section("Безопасность")
-    security.put(toggle("Скрывать суммы", privacy.hidden).apply {
+    login.divider(14)
+    val security = login
+    security.put(financeSwitch("Скрывать суммы", privacy.hidden).apply {
         setOnCheckedChangeListener { _, checked -> privacy.setHidden(checked) }
     }, top = 6)
     security.put(label("Кнопка с глазом скрывает суммы на основных экранах. В деталях и при редактировании значения видны.", 14, muted))
     security.divider(14)
-    security.put(toggle("Переключать видимость при перевороте", privacy.enabled).apply {
+    security.put(financeSwitch("Переключать видимость при перевороте", privacy.enabled).apply {
         isEnabled = privacy.available
         setOnCheckedChangeListener { _, checked -> privacy.configure(checked) }
     }, top = 6)
@@ -43,7 +44,7 @@ fun MainActivity.settings(): View = header().apply {
         else "На устройстве нет акселерометра. Используйте кнопку с глазом.", 14, muted))
     security.divider(14)
     security.put(label("Удаление категорий", 16, ink, true), top = 14)
-    security.put(toggle("Письменное подтверждение", preferences.requireWord).apply {
+    security.put(financeSwitch("Письменное подтверждение", preferences.requireWord).apply {
         setOnCheckedChangeListener { _, checked ->
             query({ setRequireWord(checked) }, { refresh(true) }) { refresh(true) }
         }
@@ -52,14 +53,14 @@ fun MainActivity.settings(): View = header().apply {
         14, muted))
 
     val appearance = section("Внешний вид")
-    appearance.put(toggle("Визуализация накоплений",showDecor).apply {
+    appearance.put(financeSwitch("Визуализация накоплений",showDecor).apply {
         setOnCheckedChangeListener { _, checked ->
             getSharedPreferences("balance",0).edit().putBoolean("hideDecor",!checked).apply()
         }
     })
     appearance.put(label("Украшения на карточке баланса меняются вместе с суммой. Когда суммы скрыты, украшения тоже скрыты.",14,muted),top=3)
     appearance.divider(14)
-    appearance.put(toggle("Буквы подкатегорий", preferences.storeIcons).apply {
+    appearance.put(financeSwitch("Буквы подкатегорий", preferences.storeIcons).apply {
         setOnCheckedChangeListener { _, checked ->
             changeStoreIcons(checked)
         }
@@ -74,8 +75,8 @@ fun MainActivity.settings(): View = header().apply {
             for (i in 0 until choices.childCount) {
                 val option = choices.getChildAt(i)
                 option.isSelected = (i == 1) == apple
-                option.background = if (option.isSelected) shape(tint(blue, 34), 16, blue)
-                    else shape(field, 16, stroke)
+                option.background = if (option.isSelected) shape(tint(FinanceStyle.accent, 34), 16, FinanceStyle.accent)
+                    else FinanceStyle.inputBox()
             }
         }
         listOf("Система", "Apple").forEachIndexed { index, name ->
@@ -99,11 +100,11 @@ fun MainActivity.settings(): View = header().apply {
 
     FinanceCards(this@settings).settings(appearance)
 
-    val cards = put(panel().apply { pad(16, 16) }, top = 14)
-    val top = cards.put(row())
+    val top = put(row(), top=16)
+    val cards = put(panel().apply { pad(16, 14) }, top=6)
     top.put(label("Мои карты", 20, ink, true), 0, wrap, 1f)
     top.put(roundButton(R.drawable.ic_add, "Добавить карту", { cardEditor() }), 40.dp, 40.dp)
-    cards.put(label("Карта по умолчанию", 14, muted), top = 14)
+    cards.put(label("Карта по умолчанию", 14, muted))
     val current = preferences.defaultCard
     cards.put(picker(current?.label ?: "Без карты", bankIcon(), 28) {
         pickCard(current?.label.orEmpty(), true) { selected ->
@@ -124,7 +125,7 @@ fun MainActivity.settings(): View = header().apply {
     val location = section("Местоположение")
     val locationHeading = location.put(row())
     locationHeading.put(icon(R.drawable.ic_location, blue, 22), 22.dp, 22.dp)
-    locationHeading.put(toggle("Геометки расходов", preferences.expenseLocations).apply {
+    locationHeading.put(financeSwitch("Геометки расходов", preferences.expenseLocations).apply {
         setOnCheckedChangeListener { _, checked ->
             query({ setExpenseLocations(checked) }, { refresh(true) }) { refresh(true) }
         }
@@ -143,7 +144,7 @@ fun MainActivity.settings(): View = header().apply {
     val training = section("Обучение модели")
     training.put(communityCounter(), top = 10)
     val allowed = samples.enabled
-    training.put(toggle("Использовать фотографии чеков для обучения", allowed).apply {
+    training.put(financeSwitch("Использовать фотографии чеков для обучения", allowed).apply {
         setOnCheckedChangeListener { _, checked ->
             if (checked == allowed) return@setOnCheckedChangeListener
             isChecked = allowed

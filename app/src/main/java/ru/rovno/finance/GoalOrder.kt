@@ -22,8 +22,8 @@ internal class GoalOrder(private val host:MainActivity):LinearLayout(host) {
             val pinned=goal.id in pins
             button.isSelected=pinned
             button.contentDescription=(if(pinned) "Открепить" else "Закрепить")+" · "+goal.title
-            button.setColorFilter(if(pinned) ink else muted)
-            button.background=shape(if(pinned) accent else field,20)
+            button.setColorFilter(if(pinned) FinanceStyle.bar else FinanceStyle.secondary)
+            button.background=shape(if(pinned) FinanceStyle.accent else FinanceStyle.chip,20)
             button.rotation=if(pinned) 0f else 35f
             box.isLongClickable=pinned
         }

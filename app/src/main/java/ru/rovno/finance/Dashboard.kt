@@ -12,6 +12,8 @@ fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = 
     if (mapOpen && page == Page.STATS) {
         title.put(roundButton(R.drawable.ic_back,"К аналитике",{ go(Page.STATS) }),40.dp,40.dp)
         title.put(figure("Карта расходов",20),0,wrap,1f,left=8)
+    } else if (sectionStyle) {
+        title.put(figure(page.title, 28).financeFont(750).single(), 0, wrap, 1f)
     } else title.put(label(page.title, 28, ink, true), 0, wrap, 1f)
     if (page == Page.HISTORY || page == Page.DEBTS || page == Page.GOALS || mapOpen)
         title.put(privacy.eye(), 40.dp, 40.dp, left = 6)
@@ -48,50 +50,43 @@ fun MainActivity.header(withPeriod: Boolean = false, active: List<YearMonth>? = 
 }
 
 private fun MainActivity.periodSheet() {
-    val sheet = Sheet(this, "Выбор периода")
-    var year = period.month.year
+    val sheet = Sheet(this, "Выбор периода", finance = true)
+    sheet.pullByHeaderOnly = true
     var annual = period.yearMode
-    val monthsGrid=column()
-    val yearAction=button("Выбрать год",true) {
+    val modes = sheet.body.put(row(), top=8)
+    val wheels = wheelRow(sheet)
+    val month = wheels.put(TimeWheel(this, period.month.monthValue - 1, 12, 20) {
+        months[it]
+    }, 0, fill, 1.4f)
+    val year = wheels.put(TimeWheel(this, period.month.year - 1000, 9000, 21) {
+        (1000 + it).toString()
+    }, 0, fill, 1f)
+    fun chosen() = Period(YearMonth.of(year.index + 1000, month.index + 1), annual)
+    val now = sheet.body.put(button("") {
         sheet.close()
-        selectPeriod(Period(period.month.withYear(year),true))
-    }
-    val now=button(if (annual) "Текущий год" else "Текущий месяц") {
+        selectPeriod(Period(yearMode = annual))
+    }.apply {
+        background = shape(FinanceStyle.chip, 16)
+        setTextColor(FinanceStyle.accent)
+        financeFont(650)
+    }, top=10)
+    val apply = sheet.financeAction("") {
+        val value = chosen()
         sheet.close()
-        selectPeriod(Period(yearMode=annual))
+        selectPeriod(value)
     }
-    if(page==Page.HOME) {
-        sheet.body.put(segment(listOf("Месяц","Год"),if(annual) 1 else 0) { i ->
-            annual=i==1
-            monthsGrid.visibility=if(annual) View.GONE else View.VISIBLE
-            yearAction.visibility=if(annual) View.VISIBLE else View.GONE
-            now.text=if(annual) "Текущий год" else "Текущий месяц"
-        },top=12)
+    fun update() {
+        month.visibility = if (annual) View.GONE else View.VISIBLE
+        now.text = if (annual) "Текущий год" else "Текущий месяц"
+        apply.text = if (annual) "Выбрать год" else "Выбрать " + chosen().title.lowercase(russian)
     }
-    val row = sheet.body.put(row(), top = 14)
-    val title = label(year.toString(), 22, ink, true, Gravity.CENTER)
-    fun shift(by: Int) {
-        year = (year + by).coerceIn(1000, 9999)
-        title.text = String.format(russian, "%d", year)
-    }
-    row.put(roundButton(R.drawable.ic_back, "Предыдущий год", { shift(-1) }), 40.dp, 40.dp)
-    row.put(title, 0, wrap, 1f)
-    row.put(roundButton(R.drawable.ic_next, "Следующий год", { shift(1) }), 40.dp, 40.dp)
-    sheet.body.put(yearAction,top=20)
-    sheet.body.put(monthsGrid)
-    yearAction.visibility=if(annual) View.VISIBLE else View.GONE
-    monthsGrid.visibility=if(annual) View.GONE else View.VISIBLE
-    for (i in 0..3) {
-        val line = monthsGrid.put(row(), top = 10)
-        for (j in 1..3) {
-            val m = i * 3 + j
-            line.put(button(months[m - 1], m == period.month.monthValue) {
-                sheet.close()
-                selectPeriod(Period(YearMonth.of(year, m)))
-            }.apply { textSize = 14f; pad(2, 8) }, 0, wrap, 1f, left = if (j == 1) 0 else 6)
-        }
-    }
-    sheet.body.put(now,top=12)
+    modes.put(segment(listOf("Месяц","Год"), if (annual) 1 else 0) {
+        annual = it == 1
+        update()
+    })
+    month.changed = ::update
+    year.changed = ::update
+    update()
     sheet.show()
 }
 
@@ -126,7 +121,7 @@ private fun MainActivity.financeHeader()=column().apply {
 fun MainActivity.balancePanel(totals: Totals, amount: BigDecimal, caption: String, card: Card? = null): View {
     if(page==Page.HOME) return financeBalance(totals,amount,caption,card)
     val look = BalanceStyle.GRAPHITE
-    return BalancePanel(this, look).apply {
+    return BalancePanel(this, look, finance=sectionStyle).apply {
         val graphite=look==BalanceStyle.GRAPHITE
         if(graphite) pad(16,16) else pad(18,17)
         val top = put(row().apply { minimumHeight = 40.dp })

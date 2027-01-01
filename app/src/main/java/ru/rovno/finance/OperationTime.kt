@@ -17,7 +17,7 @@ private val firstDay = LocalDate.of(1000, 1, 1)
 private val dateText = DateTimeFormatter.ofPattern("d MMM yyyy", russian)
 private val summaryText = DateTimeFormatter.ofPattern("d MMM yyyy 'в' HH:mm", russian)
 
-private class TimeWheel(host: MainActivity, initial: Int, private val totalRows: Int, size: Int,
+internal class TimeWheel(host: MainActivity, initial: Int, private val totalRows: Int, size: Int,
                         val display: (Int) -> String) : ListView(host) {
     private val step = 52.dp
     var index = initial
@@ -90,13 +90,7 @@ private class TimeWheel(host: MainActivity, initial: Int, private val totalRows:
 internal fun MainActivity.operationTime(initial: LocalDateTime, done: (LocalDateTime) -> Unit) {
     val sheet = Sheet(this, "Дата и время", finance = true)
     sheet.pullByHeaderOnly = true
-    val line = sheet.body.put(object : LinearLayout(this) {
-        private val paint = Paint().apply { color = tint(FinanceStyle.accent, 185); strokeWidth = 1.dp.toFloat() }
-        init { setWillNotDraw(false) }
-        override fun onDraw(canvas: Canvas) {
-            for (y in listOf(104.dp, 156.dp)) canvas.drawLine(0f, y.toFloat(), width.toFloat(), y.toFloat(), paint)
-        }
-    }, fill, 260.dp, top = 14)
+    val line = wheelRow(sheet)
     val day = line.put(TimeWheel(this, (initial.toLocalDate().toEpochDay() - firstDay.toEpochDay()).toInt(),
         (LocalDate.of(9999,12,31).toEpochDay() - firstDay.toEpochDay()).toInt()+1,
         if (compactEntry) 16 else 20) { firstDay.plusDays(it.toLong()).format(dateText) }, 0, fill, 2.3f)
@@ -112,3 +106,12 @@ internal fun MainActivity.operationTime(initial: LocalDateTime, done: (LocalDate
     for (wheel in listOf(day, hours, minutes)) wheel.changed = { apply.text = caption() }
     sheet.show()
 }
+
+internal fun MainActivity.wheelRow(sheet: Sheet) =
+    sheet.body.put(object : LinearLayout(this) {
+        private val paint = Paint().apply { color = tint(FinanceStyle.accent, 185); strokeWidth = 1.dp.toFloat() }
+        init { setWillNotDraw(false) }
+        override fun onDraw(canvas: Canvas) {
+            for (y in listOf(104.dp, 156.dp)) canvas.drawLine(0f, y.toFloat(), width.toFloat(), y.toFloat(), paint)
+        }
+    }, fill, 260.dp, top = 14)

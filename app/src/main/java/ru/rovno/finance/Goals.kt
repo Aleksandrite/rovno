@@ -1,11 +1,9 @@
 package ru.rovno.finance
 
-import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.graphics.*
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDateTime
@@ -34,7 +32,7 @@ internal data class Goal(val id: Long, val title: String, val target: BigDecimal
     val fullPercent = saved.multiply(100.toBigDecimal()).divide(target,0,RoundingMode.DOWN).toBigIntegerExact()
     val percent = fullPercent.min(Int.MAX_VALUE.toBigInteger()).toInt()
     val ratio = saved.divide(target,java.math.MathContext.DECIMAL64).toFloat()
-    val coins = (fullPercent-100.toBigInteger()).max(java.math.BigInteger.ZERO)/5.toBigInteger()
+    val excess = (saved - target).max(BigDecimal.ZERO)
 }
 
 internal fun Ledger.goals(): List<Goal> = readableDatabase.run {
@@ -154,12 +152,20 @@ internal fun Ledger.cancelDeposit(id:Long) = writableDatabase.atomic {
 }
 
 internal fun MainActivity.goalPage(items:List<Goal>) = header().apply {
-    put(button("Добавить цель",true) { goalEditor(null) },top=16)
-    put(label("Закрепите цели вверху. Чтобы поменять их местами, удерживайте и перетаскивайте карточки.",14,muted),top=10)
+    val head = getChildAt(0) as LinearLayout
+    head.put(financeButton(R.drawable.ic_add, "Добавить цель") { goalEditor(null) }, 40.dp, 40.dp, left=8)
+    if (items.isNotEmpty()) {
+        val summary = put(BalancePanel(context, finance=true).apply { pad(18) }, top=16)
+        summary.put(label("Накоплено на все цели", 14, muted))
+        summary.put(figure(amountText(items.sumOf { it.saved }), 30).financeFont(760), top=4)
+        val remaining = items.sumOf { (it.target - it.saved).max(BigDecimal.ZERO) }
+        summary.put(figure("Осталось накопить " + amountText(remaining), 14, muted), top=5)
+    }
     if(items.isEmpty()) {
-        put(SavingsIcon(context,Design.PIG,0),h=152.dp,top=32)
+        put(SavingsIcon(context,Design.PIG,0f),h=152.dp,top=32)
         put(label("На что хотите накопить?",20,ink,true,Gravity.CENTER),top=14)
     }
+    if (items.size > 1) put(label("Закрепите цели, чтобы менять их порядок перетаскиванием.",13,muted),top=12)
     val list=put(GoalOrder(this@goalPage))
     for(g in items) {
         val box=list.put(panel().apply { pad(16,16) },top=14)
@@ -171,23 +177,23 @@ internal fun MainActivity.goalPage(items:List<Goal>) = header().apply {
         head.put(roundButton(R.drawable.ic_history,"Пополнения · "+g.title,{ goalHistory(g) }),40.dp,40.dp,left=8)
         if(g.comment.isNotBlank()) box.put(label(g.comment,14,muted),top=6)
         val body=box.put(row(),top=8)
-        val icon=SavingsIcon(context,g.design,if(privacy.hidden) 0 else g.percent,if(privacy.hidden) 0f else g.ratio)
-        if(!privacy.hidden && g.design!=Design.CIRCLE && g.coins.signum()>0) {
-            body.put(CoinFrame(context,icon,g.id,g.coins.min(40.toBigInteger()).toInt()),134.dp,108.dp)
-        } else body.put(icon,108.dp,96.dp)
-        val detail=body.put(column(),0,wrap,1f,left=14)
-        detail.put(figure(if(privacy.hidden) "Накоплено" else "${g.fullPercent}%",23,if(g.percent>=100) green else blue).single())
-        detail.put(figure(amountText(g.saved),19),top=4)
-        detail.put(figure("из "+amountText(g.target),15,muted),top=3)
-        if(g.saved>=g.target && !privacy.hidden) box.put(label("Цель достигнута!",17,green,true,Gravity.CENTER),top=12)
+        body.put(SavingsIcon(context, g.design, if (privacy.hidden) 0f else g.ratio), 112.dp, 94.dp)
+        val detail=body.put(column(),0,wrap,1f,left=10)
+        val complete = !privacy.hidden && g.saved >= g.target
+        detail.put(figure(if (privacy.hidden) "Накоплено" else "${g.fullPercent}%",18,if (complete) green else blue).single())
+        detail.put(figure(amountText(g.saved),24).financeFont(760),top=3)
+        detail.put(figure("из "+amountText(g.target),14,muted),top=3)
+        if (complete) {
+            val status = if (g.excess.signum() > 0) "Сверх цели " + amountText(g.excess) else "Цель достигнута!"
+            box.put(figure(status,16,green,Gravity.CENTER),top=10)
+        }
         val actions=box.put(row(),top=14)
-        actions.put(button("Пополнить") { goalInput(g) },0,fill,1f)
         actions.put(button("Снять") {
             val s=Sheet(this@goalPage,"Забрать из цели")
             s.text(g.title+" · "+amountText(g.saved))
             s.text("Сначала на баланс вернутся деньги со счёта (до "+amountText(g.onAccount)+"). Остаток уменьшит накопления без изменения баланса.")
             val input=moneyInput(s.body,"Сумма, ₽","",top=10).amount
-            s.action("Забрать") {
+            s.financeAction("Забрать") {
                 val amount=input.text.toString()
                 s.commit({ withdraw(g.id,amount) })
             }
@@ -195,7 +201,8 @@ internal fun MainActivity.goalPage(items:List<Goal>) = header().apply {
         }.apply {
             isEnabled=g.saved.signum()>0
             if(!isEnabled) alpha=.45f
-        },0,fill,1f,left=10)
+        },0,fill,1f)
+        actions.put(button("Пополнить",true) { goalInput(g) },0,fill,1f,left=10)
     }
 }
 
@@ -206,8 +213,8 @@ private fun MainActivity.goalEditor(goal:Goal?) {
     val note=s.body.put(input("Комментарий",goal?.comment.orEmpty(),lines=4),top=10)
     s.caption("Дизайн копилки")
     val picker=designPicker(this,goal?.design ?: Design.PIG)
-    s.body.put(picker,h=140.dp,top=8)
-    s.action(if(goal==null) "Создать цель" else "Сохранить") {
+    s.body.put(picker.apply { background = FinanceStyle.inputBox() },h=140.dp,top=8)
+    s.financeAction(if(goal==null) "Создать цель" else "Сохранить") {
         val amount=money.text.toString()
         val name=title.text.toString()
         val design=Design.entries[picker.selectedIndex]
@@ -225,12 +232,11 @@ private fun MainActivity.goalInput(goal:Goal) {
     val accountDetails=column()
     var fromAccount=false
     var card=preferences.defaultCard?.label.orEmpty()
-    val action=s.action("Отложить") {
+    val action=s.financeAction("Отложить") {
         val amount=money.text.toString()
         val account=if(fromAccount) card else null
         s.commit({ deposit(goal.id,amount,account) })
     }
-    s.body.removeView(action)
     s.body.put(segment(listOf("Без списания","Со счёта"),0) {
         fromAccount=it==1
         accountDetails.visibility=if(fromAccount) View.VISIBLE else View.GONE
@@ -238,24 +244,26 @@ private fun MainActivity.goalInput(goal:Goal) {
     },top=14)
     s.body.put(accountDetails,top=10)
     accountDetails.visibility=View.GONE
-    val choices=listOf("Без карты")+preferences.cards.map { it.label }
+    val emptyCard = "Без карты"
     lateinit var selected:android.widget.TextView
-    val picker=picker(card.ifEmpty { choices.first() },R.drawable.ic_card) {
-        choose("Карта операции",choices,choices.indexOf(card).coerceAtLeast(0)) { i ->
-            card=if(i==0) "" else choices[i]
-            selected.text=choices[i]
+    val picker=picker(card.ifEmpty { emptyCard },R.drawable.ic_card) {
+        pickCard(card) { chosen ->
+            card = chosen?.label.orEmpty()
+            selected.text = card.ifEmpty { emptyCard }
         }
     }
     selected=picker.second
     accountDetails.put(picker.first)
     accountDetails.put(label("Доступный баланс уменьшится. Перевод на цель не входит в расходы.",14,muted),top=10)
-    s.body.put(action,top=16)
     s.show()
 }
 
 private fun MainActivity.goalHistory(goal:Goal) {
     val s=Sheet(this,"Пополнения")
-    s.text(goal.title)
+    val summary = s.body.put(BalancePanel(this, finance=true).apply { pad(16) }, top=8)
+    summary.put(label(goal.title, 16, muted))
+    summary.put(figure(amountText(goal.saved), 26), top=4)
+    summary.put(figure("из " + amountText(goal.target), 14, muted), top=3)
     if(goal.deposits.isEmpty()) s.text("Пополнений пока нет")
     for(d in goal.deposits) {
         val out=d.value.signum()<0
@@ -278,181 +286,13 @@ private fun MainActivity.goalHistory(goal:Goal) {
     s.show()
 }
 
-private class SavingsIcon(context:Context,val design:Design,val percent:Int,val ratio:Float=percent/100f):View(context) {
-    init { contentDescription=design.title }
-    private val chest=Path().apply {
-        addRoundRect(9f,15f,111f,85f,11f,11f,Path.Direction.CW)
-    }
-    private val bag=Path().apply {
-        moveTo(45f,27f)
-        lineTo(35f,8f)
-        quadTo(46f,4f,56f,10f)
-        quadTo(65f,15f,84f,6f)
-        lineTo(74f,27f)
-        cubicTo(112f,55f,114f,90f,76f,90f)
-        lineTo(44f,90f)
-        cubicTo(6f,90f,8f,55f,45f,27f)
-        close()
-    }
-    private val outline=Path().apply {
-        moveTo(18f,46f); cubicTo(18f,21f,43f,10f,71f,16f)
-        quadTo(80f,7f,92f,6f); lineTo(89f,23f)
-        quadTo(100f,29f,103f,40f); lineTo(113f,42f)
-        quadTo(117f,54f,112f,62f); lineTo(100f,63f)
-        quadTo(96f,71f,88f,75f); lineTo(87f,87f); lineTo(74f,87f); lineTo(71f,80f)
-        quadTo(57f,83f,46f,80f); lineTo(43f,87f); lineTo(30f,87f); lineTo(29f,71f)
-        quadTo(18f,63f,18f,46f); close()
-    }
-    private val tail=Path().apply {
-        moveTo(18f,44f); cubicTo(4f,45f,4f,30f,11f,32f); cubicTo(19f,35f,8f,43f,3f,36f)
-    }
-    private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth=3f; strokeCap=Paint.Cap.ROUND; strokeJoin=Paint.Join.ROUND }
-    override fun onDraw(c:Canvas) {
-        val scale=minOf(width/120f,height/96f)
-        c.translate((width-120*scale)/2,(height-96*scale)/2)
-        c.scale(scale,scale)
-        when(design) {
-            Design.CIRCLE -> {
-                p.style=Paint.Style.STROKE
-                p.strokeWidth=11f
-                p.color=tint(blue,52)
-                c.drawCircle(60f,48f,39f,p)
-                c.progressLaps(RectF(21f,9f,99f,87f),p,ratio,blue,green,0xff098350.toInt())
-                return
-            }
-            Design.CHEST -> {
-                fillShape(c,chest,15f,85f,0xff46302b.toInt(),0xffbe682e.toInt(),0xffffcb68.toInt())
-                c.drawLine(9f,44f,111f,44f,p)
-                for(x in listOf(24f,96f)) c.drawLine(x,15f,x,85f,p)
-                p.style=Paint.Style.FILL
-                c.drawRoundRect(49f,36f,71f,58f,5f,5f,p)
-                p.color=0xff563326.toInt()
-                c.drawCircle(60f,45f,3.5f,p)
-                c.drawRect(58f,45f,62f,52f,p)
-                return
-            }
-            Design.BAG -> {
-                fillShape(c,bag,6f,90f,0xff153e39.toInt(),0xff21866e.toInt(),0xff69e5b8.toInt())
-                p.strokeWidth=5f
-                p.color=0xffffcf79.toInt()
-                c.drawLine(43f,27f,76f,27f,p)
-                p.color=Color.WHITE
-                p.strokeWidth=4f
-                c.drawLine(54f,46f,54f,73f,p)
-                c.drawLine(54f,46f,64f,46f,p)
-                c.drawArc(57f,46f,71f,60f,-90f,180f,false,p)
-                c.drawLine(48f,60f,64f,60f,p)
-                c.drawLine(48f,66f,64f,66f,p)
-                return
-            }
-            Design.PIG -> fillShape(c,outline,6f,87f,0xff4a3046.toInt(),0xffe26793.toInt(),0xffff9fbc.toInt())
-        }
-        val pink=p.color
-        c.drawPath(tail,p)
-        p.color=Color.WHITE
-        c.drawLine(44f,24f,64f,24f,p)
-        c.drawLine(109f,49f,109f,54f,p)
-        p.style=Paint.Style.FILL
-        c.drawCircle(87f,40f,3.2f,p)
-        p.color=pink
-        c.drawOval(76f,47f,88f,54f,p)
-    }
-
-    private fun fillShape(c:Canvas,path:Path,top:Float,bottom:Float,base:Int,fill:Int,edge:Int) {
-        p.style=Paint.Style.FILL
-        p.color=base
-        c.drawPath(path,p)
-        c.save()
-        c.clipPath(path)
-        p.color=fill
-        c.drawRect(0f,bottom-(bottom-top)*ratio.coerceIn(0f,1f),120f,96f,p)
-        c.restore()
-        p.style=Paint.Style.STROKE
-        p.strokeWidth=3f
-        p.color=edge
-        c.drawPath(path,p)
-    }
-}
-
 private fun designPicker(host:MainActivity,initial:Design)=SwipePicker(
     host,initial.ordinal,"Дизайн копилки",Design.entries.map { it.title },
     Design.entries.map { style ->
         host.column().apply {
             gravity=Gravity.CENTER
-            put(SavingsIcon(host,style,60),116.dp,94.dp)
+            put(SavingsIcon(host,style,.6f),116.dp,94.dp)
             put(host.label(style.title,16,ink,true,Gravity.CENTER),top=6)
         }
     }
 )
-
-internal data class LooseCoin(val x:Float,val y:Float,val radius:Float,val angle:Float,val tilt:Float)
-
-// Generate a stable sequence, independent of the current number of deposits.
-internal fun scatterCoins(id:Long,count:Int):List<LooseCoin> {
-    val rng=java.util.Random(id * -7046029254386353131L)
-    val coins=mutableListOf<LooseCoin>()
-    repeat(count.coerceIn(0,40)) {
-        if(it>=8) {
-            // Four staggered rows build a pile from the base to the middle.
-            val row=(it-8)/8
-            val col=(it-8)%8
-            val x=22f+col*12.7f+(row%2)*2.8f+rng.nextFloat()*2
-            val y=94f-row*10f-rng.nextFloat()*3f
-            coins.add(LooseCoin(x,y,8f+rng.nextFloat()*1.7f,rng.nextFloat()*96-48,.77f+rng.nextFloat()*.21f))
-            return@repeat
-        }
-        val radius=5.7f+rng.nextFloat()*2.2f
-        var best:LooseCoin?=null
-        var bestGap=Float.NEGATIVE_INFINITY
-        for(attempt in 0 until 96) {
-            val x=if(attempt==95) 11f else radius+1+rng.nextFloat()*(132-2*radius)
-            val y=radius+1+rng.nextFloat()*(106-2*radius)
-            if(x in 22f..112f && y in 14f..90f) continue
-            val gap=coins.minOfOrNull { coin ->
-                kotlin.math.hypot(coin.x-x,coin.y-y)-coin.radius-radius
-            } ?: 100f
-            if(gap>bestGap) {
-                bestGap=gap
-                best=LooseCoin(x,y,radius,rng.nextFloat()*104-52,.53f+rng.nextFloat()*.46f)
-            }
-            if(gap>if(it<5) 18f else 3f) break
-        }
-        coins.add(requireNotNull(best))
-    }
-    return coins
-}
-
-private class CoinFrame(context:Context, icon:View, id:Long, count:Int):FrameLayout(context) {
-    private val coins=scatterCoins(id,count)
-    private val brush=Paint(Paint.ANTI_ALIAS_FLAG)
-    init { addView(icon,LayoutParams(96.dp,80.dp,Gravity.CENTER)) }
-    override fun dispatchDraw(canvas:Canvas) {
-        super.dispatchDraw(canvas)
-        canvas.save()
-        canvas.scale(width/134f,height/108f)
-        for(coin in coins) {
-            canvas.save()
-            canvas.translate(coin.x,coin.y)
-            canvas.rotate(coin.angle)
-            canvas.scale(coin.radius/8f,coin.tilt*coin.radius/8f)
-            brush.style=Paint.Style.FILL
-            brush.color=0xffac5912.toInt()
-            canvas.drawCircle(0f,1.3f,7.4f,brush)
-            brush.color=0xffffd66b.toInt()
-            canvas.drawCircle(0f,-.5f,7.4f,brush)
-            brush.color=0xffefa628.toInt()
-            canvas.drawCircle(0f,-.5f,5.6f,brush)
-            brush.style=Paint.Style.STROKE
-            brush.strokeWidth=1.25f
-            brush.color=0xffffedaa.toInt()
-            canvas.drawArc(-6.9f,-7.4f,6.9f,6.4f,185f,100f,false,brush)
-            canvas.drawLine(-1.3f,-3.8f,-1.3f,3.2f,brush)
-            canvas.drawLine(-1.3f,-3.8f,.8f,-3.8f,brush)
-            canvas.drawArc(-1.1f,-3.8f,2.7f,0f,-90f,180f,false,brush)
-            canvas.drawLine(-2.6f,0f,.8f,0f,brush)
-            canvas.drawLine(-2.6f,1.8f,1.5f,1.8f,brush)
-            canvas.restore()
-        }
-        canvas.restore()
-    }
-}

@@ -14,8 +14,8 @@ import java.math.MathContext
 import kotlin.math.ceil
 
 internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, subs: SubcategoryReport): View = header(active.isNotEmpty(), active).apply {
-    val maps = put(row().apply {
-        background = shape(field,16,stroke)
+    val maps = row().apply {
+        background = FinanceStyle.panel()
         pad(14,12)
         tap {
             mapOpen = true
@@ -23,11 +23,12 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
             mapSub = statsSubcategory.takeIf { statsBySubcategory && statsKind == Kind.EXPENSE }
             refresh()
         }
-    }, top=12)
+    }
     maps.put(icon(R.drawable.ic_location,blue,22),22.dp,22.dp)
     maps.put(label("Карта расходов",16,ink,true),0,wrap,1f,left=10)
     maps.put(icon(R.drawable.ic_next,muted,18),18.dp,18.dp)
     if (active.isEmpty()) {
+        put(maps, top=12)
         put(button("Товары") { showEmptyPrices() }, top = 12)
         put(panel().apply {
             pad(20, 32)
@@ -74,18 +75,18 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     })
+    tabs.background = shape(FinanceStyle.bar, 16)
     fun selectTab() {
         for (i in 0 until tabs.childCount) {
             val tab = tabs.getChildAt(i) as LinearLayout
             tab.isSelected = i == (if (statsProducts) 2 else if (statsBySubcategory) 1 else 0)
-            (tab.getChildAt(0) as TextView).setTextColor(if (tab.isSelected) blue else muted)
-            tab.getChildAt(1).background = shape(if (tab.isSelected) blue else stroke, 2)
+            (tab.getChildAt(0) as TextView).setTextColor(if (tab.isSelected) FinanceStyle.accent else FinanceStyle.secondary)
+            tab.background = if (tab.isSelected) shape(0xff393b50.toInt(),14) else null
         }
     }
     titles.forEachIndexed { index, text ->
         val tab = tabs.put(column(), 0, 48.dp, 1f)
         tab.put(label(text, 15, ink, true, Gravity.CENTER).apply { maxLines = 1 }, fill, 0, 1f)
-        tab.put(View(this@analytics), fill, 3.dp, top = 4)
         tab.tap {
             statsProducts = index == 2
             statsBySubcategory = index == 1
@@ -101,6 +102,7 @@ internal fun MainActivity.analytics(report: Report, active: List<YearMonth>, sub
         render()
     }, top = 14)
     box.put(breakdown)
+    put(maps, top=12)
     render()
 }
 
@@ -141,7 +143,7 @@ private fun MainActivity.populateSubcategories(box: LinearLayout, report: Report
         return
     }
     val total = ranked.sumOf { it.amount }
-    val summary = box.put(row(), top = 20)
+    val summary = box.put(row().apply { background = FinanceStyle.inputBox(); pad(12) }, top = 16)
     summary.put(label(if (selected == null) "Итого" else "По фильтру", 15, muted, true), wrap)
     summary.put(figure(amountText(visible.sumOf { it.amount }), 21, ink, Gravity.END), 0, wrap, 1f, left = 10)
     val byId = categories.associateBy { it.id }
@@ -171,7 +173,7 @@ private fun MainActivity.populateSubcategories(box: LinearLayout, report: Report
             background = shape(stroke, 4)
             weightSum = 1f
         }, 0, 6.dp, 1f)
-        track.put(View(this).apply { background = shape(blue, 4) }, 0, fill, share.toFloat())
+        track.put(View(this).apply { background = shape(FinanceStyle.accent, 4) }, 0, fill, share.toFloat())
         details.put(label("$percentText %", 13, muted, true, Gravity.END), 54.dp, left = 6)
         line.put(icon(R.drawable.ic_next, muted, 16), 16.dp, 16.dp, left = 6)
     }
@@ -184,32 +186,35 @@ private fun MainActivity.populateBreakdown(box: android.widget.LinearLayout, rep
     if (items.isEmpty()) {
         box.put(label("За этот период нет операций", 15, muted, false, Gravity.CENTER).apply { pad(0, 30) })
     } else {
-        val chart = box.put(FrameLayout(this), fill, 246.dp, top = 12, align = Gravity.CENTER_HORIZONTAL)
+        val colors = intArrayOf(FinanceStyle.accent, FinanceStyle.peach, FinanceStyle.mint,
+            0xffffc681.toInt(), 0xffc7a6fa.toInt(), 0xff86d5f3.toInt())
         val slices = items.mapIndexed { i, cat ->
-            // Floating point is restricted to the geometry of the chart.
             val share = report.amounts.getValue(cat.id).divide(total, MathContext.DECIMAL64)
-            val color = if (kind == Kind.INCOME && i < 3)
-                intArrayOf(0xff51c5dd.toInt(), 0xff57d6ba.toInt(), 0xff8be4d1.toInt())[i]
-            else palette[i % palette.size]
-            Slice(color, share.toFloat(), cat.icon)
+            Slice(colors[i % colors.size], share.toFloat())
         }
+        val summary = box.put(row().apply { pad(0, 8) }, top=10)
+        val numbers = summary.put(column(), 0, wrap, 1f)
+        numbers.put(label(kind.title, 14, muted))
+        numbers.put(figure(amountText(total), 25), top=4)
+        val diameter = if (compactEntry) 84.dp else 104.dp
+        val chart = summary.put(FrameLayout(this), diameter, diameter, left=6)
         chart.addView(Ring(this, slices), fill, fill)
-        val center = column().apply {
-            gravity = Gravity.CENTER
-            put(label(kind.title, 14, muted, false, Gravity.CENTER))
-            put(figure(amountText(total), 19, ink, Gravity.CENTER), top = 5)
-        }
-        chart.addView(center, FrameLayout.LayoutParams(110.dp, wrap, Gravity.CENTER))
+        chart.addView(figure("100%", 14, ink, Gravity.CENTER), fill, fill)
         for ((i, cat) in items.withIndex()) {
             val value = report.amounts.getValue(cat.id)
+            box.divider()
             val item = box.put(row().apply {
-                background = shape(tint(slices[i].color, 26), 24)
-                setPadding(6.dp, 6.dp, 14.dp, 6.dp)
+                pad(0,11)
                 tap { go(Page.HISTORY, cat) }
-            }, top = 8)
-            item.put(categoryBadge(slices[i]), 32.dp, 32.dp)
+            })
+            item.put(FinanceGlass(this, cat.icon), 39.dp, 39.dp)
             val suffix = if (cat.archived) " · архив" else ""
-            item.put(label(cat.name + suffix, 15, ink, true), 0, wrap, 1.15f, left = 8)
+            val description = item.put(column(), 0, wrap, 1.15f, left=10)
+            description.put(label(cat.name + suffix, 15, ink, true))
+            val percent = value.divide(total, MathContext.DECIMAL64).movePointRight(2)
+                .setScale(1, RoundingMode.HALF_UP)
+            val share = if (percent.signum() == 0) "<0,1" else percent.exact().replace('.', ',')
+            description.put(label("$share%", 13, slices[i].color), top=3)
             item.put(figure(amountText(value), 15, kind.color, Gravity.END), 0, wrap, 1f, left = 5)
         }
     }

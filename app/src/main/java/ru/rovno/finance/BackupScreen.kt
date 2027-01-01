@@ -32,6 +32,8 @@ internal fun MainActivity.recoveryDialog(key:String, then:()->Unit) {
     sheet.text("Сохраните ключ отдельно от телефона и файла. Он открывает копии этого устройства и позволяет сбросить PIN. Никому его не передавайте.")
     sheet.body.put(label(key,16,blue,true,Gravity.CENTER).apply {
         typeface = android.graphics.Typeface.MONOSPACE
+        background = FinanceStyle.inputBox()
+        pad(12)
         setTextIsSelectable(true)
     },top=16)
     sheet.body.put(button("Скопировать ключ") {
@@ -82,7 +84,7 @@ internal fun MainActivity.backupSettings(box: LinearLayout) {
     fun begin(code: Int) {
         if(copies.getBoolean("ready",false)) choose(code) else showRecovery { choose(code) }
     }
-    box.put(toggle("Автоматическое резервное сохранение",auto).apply {
+    box.put(financeSwitch("Автоматическое резервное сохранение",auto).apply {
         setOnCheckedChangeListener { _, on ->
             if(on==auto) return@setOnCheckedChangeListener
             isChecked = auto

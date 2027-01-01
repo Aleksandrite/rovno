@@ -71,17 +71,7 @@ class BackupTest {
         }
     }
 
-    @Test fun stableScatter() {
-        val all=scatterCoins(45L,40)
-        assertEquals(40,all.size)
-        assertEquals(all.take(8),scatterCoins(45L,8))
-        assertNotEquals(all,scatterCoins(46L,40))
-        assertTrue(all.take(8).all { it.x !in 22f..112f || it.y !in 14f..90f })
-        assertTrue(all.drop(8).all { it.y>=54 })
-        assertTrue(all.last().y<65)
-    }
-
-    @Test fun pinnedSlotsAndExtraCoins() {
+    @Test fun pinnedSlotsAndExcess() {
         Ledger(RuntimeEnvironment.getApplication(),"goals.db").use { db ->
             val id=db.addGoal("Дом","100")
             db.addGoal("Книга","200")
@@ -90,9 +80,9 @@ class BackupTest {
             db.togglePin(top)
             db.addGoal("Авто","200")
             assertEquals(listOf("Море","Дом","Авто","Книга"),db.goals().map { it.title })
-            for((n,coins) in listOf(100 to 0,104 to 0,105 to 1,200 to 20,300 to 40,325 to 45)) {
+            for(n in listOf(75,100,104,105,200,300,325)) {
                 db.deposit(id,(n-db.goals()[1].percent).toString())
-                assertEquals(coins.toBigInteger(),db.goals()[1].coins)
+                assertEquals((n-100).coerceAtLeast(0).toBigDecimal(),db.goals()[1].excess)
             }
             db.reorderPins(listOf(id,top))
             assertEquals(listOf("Дом","Море","Авто","Книга"),db.goals().map { it.title })
