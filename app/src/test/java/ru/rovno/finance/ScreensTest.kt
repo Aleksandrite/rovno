@@ -1649,6 +1649,44 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun forecastCommonAdvice() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Лимит")!=null }
+            val data=Forecast(Period(),java.time.LocalDate.now(),null,0.toBigDecimal(),20000.toBigDecimal(),
+                emptyList(),emptyList(),historyReady=true)
+            val draft=BudgetDialogue(data).apply {
+                welcome=false
+                started=true
+                answer(15000.toBigDecimal())
+                repeat(3) { answer(0.toBigDecimal()) }
+            }
+            host.prepareForecastChat(data,draft) {}.open()
+            fun frames()=ui.idleFor(Duration.ofSeconds(30))
+            fun offers()=dialogRoot.all().filter { it.contentDescription?.startsWith("Выбрать · ")==true }.toList()
+            frames()
+            assertEquals(1,offers().size)
+            dialogRoot.click("Скрыть суммы")
+            frames()
+            assertTrue(offers().single().contentDescription.contains(HIDDEN_AMOUNT))
+            dialogRoot.click("Показать суммы")
+            frames()
+            dialogRoot.click("Отправить · Сравнить режимы")
+            frames()
+            assertEquals(3,offers().size)
+            dialogRoot.click("Отправить · Свернуть сравнение")
+            frames()
+            assertEquals(1,offers().size)
+            dialogRoot.click("Отправить · Сравнить режимы")
+            frames()
+            offers().first { it.contentDescription.contains("Хранитель") }.performClick()
+            frames()
+            assertEquals("SAVE",host.forecastPrefs.getString("mode",null))
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun forecastRoundHistoryAndGroup() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         try {

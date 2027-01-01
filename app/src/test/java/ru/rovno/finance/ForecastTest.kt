@@ -88,6 +88,13 @@ class ForecastTest {
         val saved=next.copy(today=first.plusDays(10),spent=BigDecimal.ZERO,expensesByDay=emptyMap(),
             balance=150000.toBigDecimal())
         assertEquals("5500",saved.dailyGuide.exact())
+        assertEquals("750",saved.commonAdvice()?.exact())
+        for (mode in SpendingMode.entries) {
+            val text=requireNotNull(saved.carryExplanation(mode))
+            assertTrue(text.startsWith("На сегодня советую 750 ₽"))
+            assertTrue(text.contains("5 500 ₽"))
+        }
+        assertFalse(saved.reserveSummary(true).any(Char::isDigit))
     }
 
     @Test fun carryEndsAtThePeriodBoundary() {
@@ -402,6 +409,17 @@ class ForecastTest {
             assertTrue(why.contains("14 600 ₽ ÷ 29 дней = 503.44 ₽"))
         }
         assertFalse(row.reserveSummary(true).any(Char::isDigit))
+    }
+
+    @Test fun equalOffersDependOnActualAmounts() {
+        assertNull(data.commonAdvice())
+        for (recent in listOf(emptyList(),listOf(500.toBigDecimal()))) {
+            val sparse=data.copy(historyReady=true,history=recent)
+            assertFalse(BudgetDialogue(sparse).quick)
+            assertTrue(sparse.commonAdvice() != null)
+        }
+        for (day in 30..31) assertNotNull(data.copy(today=today.withDayOfMonth(day)).commonAdvice())
+        assertNull(data.copy(balance=BigDecimal.ZERO).commonAdvice())
     }
 
     @Test fun finalDaysIncludeToday() {

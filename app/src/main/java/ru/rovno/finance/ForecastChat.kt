@@ -242,7 +242,8 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
         bubbles(mode,text,offer,accept,anchor)
         for((speaker,line) in extraMessages("$anchor.after")) bubbles(speaker,line)
     }
-    fun offers(data:Forecast,winner:SpendingMode?=null) {
+    var comparing = false
+    fun offers(data:Forecast,winner:SpendingMode?=null, expanded:Boolean=false) {
         if(!data.canShowGuide) {
             bubbles(SpendingMode.BALANCED,data.cashMessage(SpendingMode.BALANCED,privacy.hidden)+" Чей режим выберем на будущее?")
             for(mode in SpendingMode.entries) {
@@ -253,6 +254,20 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
                 }
                 bubbles(mode,pitch,"На будущее",if(winner==null) ({ choose(data,mode) }) else null)
             }
+            return
+        }
+        val common = data.commonAdvice()
+        if (common != null && !expanded) {
+            val mode = winner ?: currentMode()
+            val reason = when {
+                data.days < 3 -> "До конца периода осталось совсем немного времени."
+                !data.enough -> "Пока мало дней с расходами."
+                else -> "С учётом ограничений расчёты совпали."
+            }
+            person("summary", SpendingMode.SAVE, data.reserveSummary(privacy.hidden, includeGuide=false))
+            val caption = if (privacy.hidden) HIDDEN_AMOUNT else Chat.daily(money(common),data.end.paymentDate())
+            bubbles(mode, "$reason Все трое советуют одну сумму.", caption,
+                if (winner == null) ({ choose(data,mode) }) else null, "commonAdvice")
             return
         }
         if(data.planning && data.dailyGuide==data.baseRate && !privacy.hidden) {
@@ -389,6 +404,7 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
         val source=if(archived) draft.source else draft.live
         val greeter=draft.greeter
         val step=draft.step
+        if (!archived && step != BudgetStep.OFFERS) comparing = false
         val detail=draft.detailed
         val data=draft.forecast()
         val left=data.reserveRoom
@@ -1042,7 +1058,13 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
                 }
             }
         } else if(step==BudgetStep.OFFERS) {
-            offers(data)
+            offers(data,expanded=comparing)
+            if (data.commonAdvice()!=null) {
+                outgoing(if (comparing) "Свернуть сравнение" else "Сравнить режимы",false) {
+                    comparing = !comparing
+                    render(animate=false)
+                }
+            }
             outgoing(Chat.restart(),false) {
                 draft.restart()
                 respond()
