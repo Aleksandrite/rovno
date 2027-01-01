@@ -53,7 +53,7 @@ private fun MainActivity.results(box: LinearLayout, items: List<PriceItem>, sear
             val point = cheap.firstOrNull() ?: item.points.last()
             box.divider(10)
             val entry = box.put(row().apply { pad(0, 7); tap { select(item) } }, top = 4)
-            entry.put(productIcon(item.kind), 36.dp, 36.dp)
+            entry.put(productIcon(item.kind, item.iconId), 36.dp, 36.dp)
             val line = entry.put(column(), 0, wrap, 1f, left = 9)
             val row = line.put(row())
             row.put(label(item.title, 16, ink, true), 0, wrap, 1f)
@@ -182,7 +182,7 @@ internal fun MainActivity.openPrice(name: String, origin: Sheet? = null) {
 private fun MainActivity.priceCard(item: PriceItem, all: List<PriceItem>, range: Period?, origin: Sheet? = null, changed: (List<PriceItem>) -> Unit) {
     val sheet = Sheet(this, item.title)
     sheet.heading.compoundDrawablePadding = 10.dp
-    sheet.heading.setCompoundDrawablesRelativeWithIntrinsicBounds(item.kind.icon, 0, 0, 0)
+    sheet.heading.setCompoundDrawablesRelativeWithIntrinsicBounds(financeArt[item.iconId]?.drawable ?: item.kind.icon, 0, 0, 0)
     val body = sheet.body
     val today = LocalDate.now()
     val fresh = item.fresh(today)

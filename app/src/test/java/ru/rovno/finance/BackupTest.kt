@@ -18,14 +18,18 @@ class BackupTest {
             val category = db.categories().first { it.name == "Продукты" }
             db.saveCategory(category.copy(letterColors = mapOf("магазин" to 6)))
             db.saveCard(Card(0, "Банк", "0123", 1), true)
+            val item = Product("Сыр", 1.toBigDecimal(), 100.toBigDecimal(), iconId = "fin:milk")
+            val id = db.saveEntry(Entry(0, category, item.cost, LocalDateTime.now(), products = listOf(item)))
             val snapshot = db.makeCopy(key, 0)
             Ledger(ctx, "restored.db").use { copy ->
                 readCopy(snapshot, key, copy)
                 assertEquals(1, copy.preferences().defaultCard!!.color)
+                assertEquals(item, copy.products(id).single())
                 assertEquals(6, copy.categories().first { it.id == category.id }.letterColors["магазин"])
                 db.writableDatabase.version = 16
                 readCopy(db.makeCopy(key, 0), key, copy)
                 assertEquals(0, copy.preferences().defaultCard!!.color)
+                assertNull(copy.products(id).single().iconId)
                 assertTrue(copy.categories().first { it.id == category.id }.letterColors.isEmpty())
             }
         }

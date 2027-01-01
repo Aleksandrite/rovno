@@ -124,12 +124,13 @@ internal enum class ProductKind(val icon: Int, val type: ProductType, pattern: S
 }
 
 // Product art is independent of the keyboard and the selected emoji style.
-internal class ProductIcon(context: Context, val kind: ProductKind) : ImageView(context) {
+internal class ProductIcon(context: Context, val kind: ProductKind, iconId: String? = null) : ImageView(context) {
     init {
-        setImageResource(kind.icon)
+        setImageResource(financeArt[iconId]?.drawable ?: kind.icon)
         scaleType = ScaleType.FIT_CENTER
         pad(3)
     }
 }
 
-internal fun Context.productIcon(kind: ProductKind) = ProductIcon(this, kind)
+internal fun Context.productIcon(kind: ProductKind, iconId: String? = null) = ProductIcon(this, kind, iconId)
+internal fun Context.productIcon(item: Product) = productIcon(ProductKind.identify(item.name), item.iconId)

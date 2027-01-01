@@ -35,6 +35,56 @@ import java.time.LocalDateTime
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "ru-rRU-w393dp-h852dp-port-xxhdpi")
 class ScreensTest {
+    @Test fun productManualIconAndAutomaticReset() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val root = controller.get().findViewById<View>(android.R.id.content)
+            await { root.find("Покупки") != null }
+            root.click("Покупки")
+            val form = dialogRoot
+            form.click("Добавить товар")
+            val editor = dialogRoot
+            val fields = editor.all().filterIsInstance<EditText>().toList()
+            fun icon() = editor.all().filterIsInstance<FinanceGlass>().single().iconId
+            fields[0].setText("Сыр")
+            assertEquals("fin:cheese", icon())
+            fields[0].setText("Молоко")
+            assertEquals("fin:milk", icon())
+            fields[1].setText("2")
+            fields[2].setText("109,90")
+            capture(editor, "goods-auto")
+            editor.click("Выбрать значок товара")
+            capture(dialogRoot, "goods-gallery")
+            dialogRoot.click("Значок «Хлеб»")
+            await { dialogRoot === editor }
+            fields[0].setText("Молоко 3%")
+            assertEquals("fin:bread", icon())
+            editor.click("Выбрать значок товара")
+            dialogRoot.click("Подбирать по названию")
+            assertEquals("fin:milk", icon())
+            editor.click("Выбрать значок товара")
+            dialogRoot.click("Значок «Сыр»")
+            await { dialogRoot === editor }
+            capture(editor, "goods-manual", 320, 640)
+            editor.click("Добавить")
+            form.click("Молоко 3%")
+            assertTrue(dialogRoot.find("Значок · Сыр") != null)
+            dialogRoot.click("Сохранить")
+            form.click("Добавить расход")
+            await { dialogRootOrNull() == null }
+            Ledger(ctx).use { db ->
+                val saved = db.products(db.history().single().id).single()
+                assertEquals("fin:cheese", saved.iconId)
+                assertEquals("219.8", saved.cost.exact())
+                val analytics = db.priceItems().single()
+                assertEquals(ProductKind.MILK, analytics.kind)
+                assertEquals(saved.iconId, analytics.iconId)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+
     @Test fun pickerColorsAndTime() {
         val ctx = RuntimeEnvironment.getApplication()
         Ledger(ctx).use { db ->
@@ -3464,7 +3514,8 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("Выберите чек"))
         capture(dialogRoot, "choose-receipt")
         dialogRoot.click("Магнит")
-        await { dialogRootOrNull() != null && dialogRoot.find(milk) != null }
+        await { dialogRootOrNull() != null && dialogRoot.find("Редактировать") != null }
+        assertNotNull(dialogRoot.find(milk))
         assertNotNull(dialogRoot.find("84.99 ₽"))
         dialogRoot.click("Закрыть")
         root.click(milk)
@@ -5161,6 +5212,7 @@ class ScreensTest {
             inputs.first().setText("65")
             inputs.single { it.hint == "Например, 284Б" }.setText("284Б")
             form.click("Город")
+            capture(dialogRoot, "city-picker")
             dialogRoot.click("Саратов")
             form.click("Куда")
             dialogRoot.click("Энгельс")
@@ -5175,6 +5227,15 @@ class ScreensTest {
             assertEquals("284Б", edit.all().filterIsInstance<EditText>().single { it.hint == "Например, 284Б" }.value)
             assertNotNull(edit.find("Энгельс"))
             assertNotNull(edit.find("Саратов"))
+            await { edit.find("Выбрать маршрут")?.isShown == true }
+            edit.click("Поменять города местами")
+            edit.click("Выбрать маршрут")
+            capture(dialogRoot, "route-picker")
+            assertNotNull(dialogRoot.find("Энгельс → Саратов"))
+            dialogRoot.click("284Б")
+            assertEquals("Энгельс", edit.all().filterIsInstance<TextView>().first {
+                it.text == "Саратов" || it.text == "Энгельс"
+            }.text.toString())
         } finally { controller.pause().stop().destroy() }
     }
 

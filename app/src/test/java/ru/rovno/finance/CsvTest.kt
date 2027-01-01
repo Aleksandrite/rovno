@@ -35,7 +35,7 @@ class CsvTest {
     @Test fun extendedRoundtripIncludesProductsCardAndExactAmounts() {
         Ledger(RuntimeEnvironment.getApplication(), "products.db").use { db ->
             val category = db.categories().first { it.shopping }
-            val item = Product("Сыр, \"А\"", "0.0012".toBigDecimal(), "12.123456789012345".toBigDecimal())
+            val item = Product("Сыр, \"А\"", "0.0012".toBigDecimal(), "12.123456789012345".toBigDecimal(), iconId = "fin:bread")
             val entry = Entry(0, category, item.cost, LocalDateTime.of(2026, 9, 15, 17, 15, 25), "Питание",
                 "=текст\nновая строка", "'Банк •• 1234", listOf(item))
             db.saveEntry(entry)

@@ -303,7 +303,7 @@ internal fun MainActivity.entryDetails(entry: Entry) {
                 pad(0, 10)
                 tap { openPrice(product.name, sheet) }
             })
-            productRow.put(productIcon(ProductKind.identify(product.name)), 36.dp, 36.dp)
+            productRow.put(productIcon(product), 36.dp, 36.dp)
             val line = productRow.put(column(), 0, wrap, 1f, left = 10)
             line.put(label(product.name, 16, blue, true))
             line.put(label(product.description(), 14, muted), top = 4)

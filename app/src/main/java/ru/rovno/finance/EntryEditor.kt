@@ -59,7 +59,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
             products.forEachIndexed { index, item ->
                 if (index > 0) lines.divider().setBackgroundColor(FinanceStyle.border)
                 val row = lines.put(row().apply { minimumHeight = 60.dp })
-                row.put(productIcon(ProductKind.identify(item.name)), 38.dp, 38.dp).apply {
+                row.put(productIcon(item), 38.dp, 38.dp).apply {
                     background = shape(0x18ffffff, 10, 0x26ffffff)
                     pad(5)
                     tap { openPrice(item.name) }
@@ -120,7 +120,7 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
         refreshProducts = ::renderProducts
         renderProducts()
     }
-    val trip = if (category.isTravel() || original?.trip != null) TripEditor(this, sheet.body, original?.trip) else null
+    val trip = if (category.isTravel() || original?.trip != null) TripEditor(this, sheet.body, original?.trip, category.id) else null
     val details = entryGroup(sheet.body)
     var optionsCategory = category
     lateinit var subLabel: TextView
@@ -195,22 +195,73 @@ fun MainActivity.entryEditor(category: Category, original: Entry? = null) {
 }
 
 private fun MainActivity.productEditor(item: Product?, onSave: (Product) -> Unit) {
-    val sheet = Sheet(this, if (item == null) "Новый товар" else "Изменить товар")
-    sheet.caption("Название")
-    val name = sheet.body.put(input("Например, Яблоки", item?.name.orEmpty()), top = 6)
-    sheet.caption("Количество")
-    val qty = sheet.body.put(input("1", item?.quantity?.exact() ?: "1", true).apply {
+    val sheet = Sheet(this, if (item == null) "Новый товар" else "Изменить товар", finance = true)
+    var manual = item?.iconId
+    val summary = sheet.body.put(BalancePanel(this, finance = true).apply {
+        waveColor = tint(FinanceStyle.peach, 32)
+        pad(15, 14)
+    }, top = 12)
+    val line = summary.put(row())
+    val art = line.put(column().apply { gravity = Gravity.CENTER }, 62.dp, 62.dp)
+    val info = line.put(column(), 0, wrap, 1f, left = 14)
+    info.put(label("Стоимость", 14, FinanceStyle.secondary).financeFont(550))
+    val total = info.put(figure("0 ₽", 29, FinanceStyle.peach).financeFont(720))
+    val selector = summary.put(row().apply {
+        minimumHeight = 46.dp
+        background = FinanceStyle.inputBox()
+        pad(12, 4)
+        contentDescription = "Выбрать значок товара"
+    }, top = 12)
+    selector.put(icon(R.drawable.ic_grid, FinanceStyle.accent, 19), 19.dp, 19.dp)
+    val mode = selector.put(label("", 14, FinanceStyle.accent).financeFont(640), 0, wrap, 1f, left = 9)
+    selector.put(icon(R.drawable.ic_edit, FinanceStyle.accent, 18), 18.dp, 18.dp)
+
+    fun caption(value: String) = sheet.body.put(label(value, 14, FinanceStyle.secondary).financeFont(), top = 14)
+    caption("Название")
+    val name = sheet.body.put(input("Например, Яблоки", item?.name.orEmpty()).financeFont().apply {
+        background = FinanceStyle.inputBox()
+    }, top = 6)
+    fun updateIcon() {
+        val automatic = ProductKind.identify(name.value)
+        val id = manual ?: financeArt.entries.firstOrNull { it.value.drawable == automatic.icon }?.key
+        art.removeAllViews()
+        if (id != null) art.put(FinanceGlass(this, id), 60.dp, 60.dp)
+        else art.put(productIcon(automatic), 56.dp, 56.dp)
+        mode.text = if (manual == null) "Значок по названию" else "Значок · " + categoryArt(manual.orEmpty()).title
+    }
+    fun chooseIcon() {
+        pickCategoryIcon(manual, automatic = { manual = null; updateIcon() }) {
+            manual = it
+            updateIcon()
+        }
+    }
+    art.tap(::chooseIcon)
+    selector.tap(::chooseIcon)
+    name.watch { if (manual == null) updateIcon() }
+    updateIcon()
+    caption("Количество")
+    val qty = sheet.body.put(input("1", item?.quantity?.exact() ?: "1", true).financeFont().apply {
+        background = FinanceStyle.inputBox()
         setSelectAllOnFocus(true)
     }, top = 6)
-    sheet.caption("Цена за единицу, ₽")
-    val price = moneyInput(sheet.body, "Цена", item?.price?.exact().orEmpty()).amount
+    caption("Цена за единицу, ₽")
+    val price = moneyInput(sheet.body, "Цена", item?.price?.exact().orEmpty(), finance = true).amount
     val printed = item?.receiptCost?.let {
-        sheet.caption("Стоимость по чеку, ₽")
-        val total = moneyInput(sheet.body, "По количеству и цене", it.exact()).amount
+        caption("Стоимость по чеку, ₽")
+        val field = moneyInput(sheet.body, "По количеству и цене", it.exact(), finance = true).amount
         sheet.text("Очистите это поле, чтобы рассчитать стоимость по количеству и цене.")
-        total
+        field
     }
-    sheet.action(if (item == null) "Добавить" else "Сохранить") {
+    fun updateTotal() {
+        val count = parseAmount(qty.value)
+        val unit = parseAmount(price.value)
+        val sum = if (printed != null && printed.value.isNotBlank()) parseAmount(printed.value)
+            else if (count != null && unit != null) count * unit else null
+        total.text = sum?.rubles() ?: "0 ₽"
+    }
+    listOfNotNull(qty, price, printed).forEach { it.watch(::updateTotal) }
+    updateTotal()
+    sheet.financeAction(if (item == null) "Добавить" else "Сохранить") {
         val quantity = parseAmount(qty.value)
         val unitPrice = parseAmount(price.value)
         when {
@@ -221,7 +272,7 @@ private fun MainActivity.productEditor(item: Product?, onSave: (Product) -> Unit
                 printed.invalid("Укажите положительную стоимость")
             else -> {
                 sheet.close()
-                onSave(receiptProduct(name.value, quantity, unitPrice, printed?.value?.let(::parseAmount)))
+                onSave(receiptProduct(name.value, quantity, unitPrice, printed?.value?.let(::parseAmount)).copy(iconId = manual))
             }
         }
     }
