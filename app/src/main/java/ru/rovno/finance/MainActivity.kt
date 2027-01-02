@@ -173,7 +173,6 @@ class MainActivity : Activity() {
             page=Page.DEBTS
             debtFilter=1
         }
-        Appearance.apple = getPreferences(MODE_PRIVATE).getBoolean("appleEmoji", false)
         val root = object : LinearLayout(this@MainActivity) {
             init {
                 orientation = VERTICAL

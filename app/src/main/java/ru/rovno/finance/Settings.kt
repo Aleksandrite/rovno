@@ -110,7 +110,7 @@ private fun MainActivity.settingsHome(): View = header().apply {
     }
     sectionTitle(this, "Приложение")
     val app = settingPanel(this)
-    item(app, SettingsSection.APPEARANCE, "Баланс, значки и карточки")
+    item(app, SettingsSection.APPEARANCE, "Буквы подкатегорий и карточки")
     item(app, SettingsSection.CARDS, preferences.defaultCard?.let { "Основная · " + it.label } ?: "Без карты по умолчанию")
     item(app, SettingsSection.LOCATION, (if (preferences.expenseLocations) "Геометки включены" else "Геометки выключены") + " · " + mapApp.label)
     sectionTitle(this, "Данные")
@@ -165,14 +165,7 @@ private fun MainActivity.securitySettings(body: LinearLayout) {
 
 private fun MainActivity.appearanceSettings(body: LinearLayout) {
     val preview = body.put(BalancePanel(this, finance = true).apply { pad(16) }, top = 14)
-    val top = preview.put(row())
-    val totals = top.put(column(), 0, wrap, 1f)
-    totals.put(label("Пример баланса", 14, muted))
-    totals.put(figure(amountText("60770.19".toBigDecimal()), 28), top = 4)
-    val decor = top.put(FinanceGlass(this, "fin:save"), 48.dp, 48.dp)
-    decor.alpha = if (showDecor && !privacy.hidden) 1f else 0f
-    preview.divider(12).setBackgroundColor(FinanceStyle.border)
-    val icons = preview.put(row(), top = 12)
+    val icons = preview.put(row())
     val badges = listOf("cart" to "П", "bag" to "О", "burger" to "К").map { (art, letter) ->
         val holder = icons.put(FrameLayout(this), 52.dp, 52.dp, left = if (icons.childCount == 0) 0 else 17)
         holder.addView(FinanceGlass(this, "fin:$art"), 48.dp, 48.dp)
@@ -184,43 +177,11 @@ private fun MainActivity.appearanceSettings(body: LinearLayout) {
         badge
     }
     val options = settingPanel(body)
-    settingSwitch(options, R.drawable.settings_star, "Визуализация накоплений", showDecor,
-        "Украшения меняются вместе с балансом и исчезают, когда сумма скрыта.") {
-        getSharedPreferences("balance", 0).edit().putBoolean("hideDecor", !it).apply()
-        decor.animate().alpha(if (it && !privacy.hidden) 1f else 0f).setDuration(200).start()
-    }
     settingSwitch(options, R.drawable.ic_grid, "Буквы подкатегорий", preferences.storeIcons,
         "На значках магазинов, маркетплейсов и кафе.") { enabled ->
         changeStoreIcons(enabled)
         badges.forEach { it.animate().alpha(if (enabled) 1f else 0f).setDuration(200).start() }
     }
-    if (styledEmoji("🛍️",29f,true) is android.text.Spanned) {
-        sectionTitle(body, "Стиль эмодзи")
-        val choices = body.put(object : SegmentRow(this) {
-            override fun titleAt(index: Int) = (getChildAt(index) as LinearLayout).getChildAt(1) as TextView
-        }.apply {
-            background = shape(0xff22232c.toInt(), 16, FinanceStyle.border)
-            pad(4)
-        }, top = 8)
-        listOf("Система", "Apple").forEachIndexed { index, name ->
-            val apple = index == 1
-            choices.put(column().apply {
-                pad(6, 10)
-                put(label("", 29, ink, align = android.view.Gravity.CENTER).apply {
-                    text = styledEmoji("🛍️", textSize, apple)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, h = 42.dp)
-                put(label(name, 14, ink, true, android.view.Gravity.CENTER), top = 4)
-                tap {
-                    Appearance.apple = apple
-                    getPreferences(android.content.Context.MODE_PRIVATE).edit().putBoolean("appleEmoji", apple).apply()
-                    choices.select(index)
-                }
-            }, 0, wrap, 1f)
-        }
-        choices.select(if (Appearance.apple) 1 else 0)
-    }
-
     val cards = FinanceCards(this)
     settingRow(settingPanel(body), R.drawable.ic_finance, "Карточки «Финансов»", "Скрыто · ${cards.hiddenCount}") {
         cards.settings()

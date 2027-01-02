@@ -175,6 +175,11 @@ class ScreensTest {
             }
             repeat(2) { waitForReply() }
             val greetings=dialogRoot.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            if ("1f9f1.png" in host.assets.list("apple").orEmpty()) {
+                val notice = dialogRoot.find("Чат «$DEFAULT_GROUP» создан") as TextView
+                val styled = notice.text as android.text.Spanned
+                assertEquals(1, styled.getSpans(0, styled.length, android.text.style.ImageSpan::class.java).size)
+            }
             val voices=listOf("Я Хранитель","Я Балансирующий","Я Щедрый","Мы втроём")
             val positions=voices.map { voice -> greetings.indexOfFirst { it.contains(voice,ignoreCase=true) } }
             assertTrue(positions.first()>=0 && positions.zipWithNext().all { (a,b) -> a<b })
@@ -2480,7 +2485,7 @@ class ScreensTest {
             root.openSetting("Внешний вид")
             root.click("Карточки «Финансов»")
             assertNotNull(dialogRoot.find("Восстановить «Мои платежи»"))
-            assertEquals("1f6cd.png" in root.context.assets.list("apple").orEmpty(),root.find("Apple")!=null)
+            assertNull(root.find("Apple"))
             dialogRoot.click("Восстановить «Мои платежи»")
             await { root.find("Скрыто · 0") != null }
             root.closeSetting()
@@ -2671,14 +2676,7 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
-    @Test fun balanceDecorations() {
-        for((amount,expected) in listOf("-1" to Decoration.WEB, "9999.99" to Decoration.WEB,
-            "10000" to Decoration.COINS,"49999.99" to Decoration.COINS,"50000" to Decoration.CROWN,
-            "59999.99" to Decoration.CROWN,"60000" to Decoration.DIAMONDS)) {
-            assertEquals(expected,decoration(amount.toBigDecimal(),true,false))
-            assertEquals(Decoration.NONE,decoration(amount.toBigDecimal(),true,true))
-            assertEquals(Decoration.NONE,decoration(amount.toBigDecimal(),false,false))
-        }
+    @Test fun balanceAndGoalsWithoutDecorations() {
         Ledger(RuntimeEnvironment.getApplication()).use { db ->
             db.saveCard(Card(0,"Тинькофф","6170"),true)
             val cat=db.categories().first { it.kind==Kind.INCOME }
@@ -2689,27 +2687,12 @@ class ScreensTest {
         }
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         val root=controller.get().findViewById<View>(android.R.id.content)
-        fun level()=root.all().filterIsInstance<BalanceFrame>().firstOrNull()?.level
-        await { level()==Decoration.DIAMONDS }
-        capture(root,"wealth")
-        Appearance.apple=true
-        root.invalidate()
-        capture(root,"wealth-apple")
-        Appearance.apple=false
+        await { root.find("Скрыть суммы") != null }
+        capture(root,"balance-clean")
         root.click("Скрыть суммы")
-        await { level()==Decoration.NONE }
+        await { root.find("Показать суммы") != null }
         root.click("Показать суммы")
-        await { level()==Decoration.DIAMONDS }
-        root.openSetting("Внешний вид")
-        await { root.find("Визуализация накоплений")!=null }
-        val toggle=root.find("Визуализация накоплений") as android.widget.Switch
-        assertTrue(toggle.isChecked)
-        toggle.performClick()
-        assertFalse(toggle.isChecked)
-        assertFalse(controller.get().showDecor)
-        root.closeSetting()
-        root.click("Финансы")
-        await { level()==Decoration.NONE }
+        await { root.find("Скрыть суммы") != null }
         root.click("Цели")
         await { root.find("105%")!=null }
         capture(root,"coin-order")
@@ -3346,16 +3329,11 @@ class ScreensTest {
         assertNull(root.find("Тема приложения"))
         assertNotNull(root.find("Карточки «Финансов»"))
         assertTrue((root.find("Буквы подкатегорий") as android.widget.Switch).isChecked)
-        val apple = root.find("Apple")
-        assertEquals("1f6cd.png" in host.assets.list("apple").orEmpty(),apple!=null)
-        if (apple != null) {
-            root.click("Apple")
-            assertTrue((apple.parent as View).isSelected)
-            root.click("Система")
-            assertFalse(Appearance.apple)
-            root.click("Apple")
-            assertTrue(host.styledEmoji("🛒", 32f) is android.text.Spanned)
-        }
+        assertNull(root.find("Apple"))
+        assertNull(root.find("Система"))
+        assertNull(root.find("Стиль эмодзи"))
+        assertNull(root.find("Визуализация накоплений"))
+        assertNull(root.find("Пример баланса"))
         capture(root,"bank-theme")
         root.closeSetting()
         root.click("Финансы")
@@ -3375,8 +3353,6 @@ class ScreensTest {
         capture(root,"bank-history")
         controller.pause().stop().destroy()
         val next = Robolectric.buildActivity(MainActivity::class.java).setup()
-        assertTrue(darkTheme)
-        assertEquals(apple != null, Appearance.apple)
         assertTrue(darkTheme)
         next.pause().stop().destroy()
     }
@@ -3652,16 +3628,30 @@ class ScreensTest {
         controller.pause().stop().destroy()
     }
 
-    @Test fun productGalleryIndependentOfEmojiStyle() {
+    @Test fun chatUsesBundledEmojiRegardlessOfLegacyPreference() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("MainActivity", 0).edit().putBoolean("appleEmoji", false).apply()
+        val message = "Строим бюджет 🧱"
+        val label = ctx.label(message)
+        label.chatSymbols(message)
+        assertEquals(message, label.text.toString())
+        val spans = (label.text as? android.text.Spanned)?.getSpans(0, message.length,
+            android.text.style.ImageSpan::class.java)
+        assertEquals(if ("1f9f1.png" in ctx.assets.list("apple").orEmpty()) 1 else 0, spans?.size ?: 0)
+        ctx.restoreOptions((1 shl 1) or (1 shl 2) or (1 shl 4) or (1 shl 5))
+        assertTrue(ctx.getSharedPreferences("MainActivity", 0).getBoolean("prefer_2gis", false))
+        assertFalse(ctx.getSharedPreferences("balance", 0).getBoolean("hidden", true))
+        assertTrue(ctx.getSharedPreferences("balance", 0).getBoolean("faceDown", false))
+    }
+
+    @Test fun productGalleryUsesDistinctIcons() {
         val ctx=RuntimeEnvironment.getApplication()
-        val before=Appearance.apple
         val products=listOf("Яблоко","Банан","Огурцы","Клубника","Лимон","Хлеб","Молоко","Яйца",
             "Сыр","Стейк","Салат","Суп","Пицца","Картошка фри","Панкейки","Попкорн",
             "Мороженое","Пончик","Торт","Шоколад","Сок","Вода","Коктейль","Шампанское")
         val kinds=products.map { ProductKind.identify(it) }
         assertEquals(products.size,kinds.map { it.icon }.distinct().size)
-        fun sample(apple:Boolean):View {
-            Appearance.apple=apple
+        fun sample():View {
             return ctx.column().apply {
                 setBackgroundColor(FinanceStyle.bar)
                 pad(10,12)
@@ -3675,14 +3665,7 @@ class ScreensTest {
                 }
             }
         }
-        try {
-            fun render(apple:Boolean):Bitmap {
-                val view=sample(apple)
-                capture(view,if(apple) "products-apple" else "products-gallery",400,540)
-                return Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-            }
-            assertTrue(render(false).sameAs(render(true)))
-        } finally { Appearance.apple=before }
+        capture(sample(),"products-gallery",400,540)
     }
 
     @Test fun productSymbolsInBothScreens() {
@@ -4263,15 +4246,14 @@ class ScreensTest {
         }
         assertEquals("fin:phone",categoryIconId("🪩","Связь",Kind.EXPENSE))
         assertEquals("fin:other",categoryIconId("🪩","Другое",Kind.EXPENSE))
-        val before=Appearance.apple
-        fun render(apple:Boolean):Bitmap {
-            Appearance.apple=apple
+        fun render():Bitmap {
             val v=FinanceGlass(ctx,"fin:bus")
             v.layout(0,0,120,120)
             return Bitmap.createBitmap(120,120,Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
         }
-        try { assertTrue(render(false).sameAs(render(true))) }
-        finally { Appearance.apple=before }
+        val icon = render()
+        ctx.getSharedPreferences("MainActivity", 0).edit().putBoolean("appleEmoji", true).apply()
+        assertTrue(icon.sameAs(render()))
     }
 
     @Test fun financeMobileIcons() {

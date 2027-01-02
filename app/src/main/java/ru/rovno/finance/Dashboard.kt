@@ -169,10 +169,7 @@ internal fun MainActivity.home(report: Report, rules: List<Schedule>, forecast:F
     val balance=report.closing.balance
     val card=balancePanel(report.selected,balance,caption,preferences.defaultCard)
     clipToPadding=false
-    val level=decoration(balance,showDecor,privacy.hidden)
-    if(level>=Decoration.COINS) background=FinancePattern(this,level)
-    val frame=put(BalanceFrame(context,card,level))
-    (frame.layoutParams as LinearLayout.LayoutParams).setMargins(-14.dp,(-22).dp,-14.dp,(-12).dp)
+    put(card, top = 4)
     val cards=FinanceCards(this@home)
     val visible=cards.visible(forecast!=null)
     val arrangement=cards.group(visible)

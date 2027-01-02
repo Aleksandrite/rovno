@@ -20,7 +20,6 @@ const val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 // The app has a single activity. Read the persisted appearance before inflating any views.
 internal object Appearance {
     var dark = true
-    var apple = false
 }
 internal val darkTheme get() = Appearance.dark
 internal val backdrop get() = if (darkTheme) 0xff121212.toInt() else 0xfff2f3f6.toInt()
@@ -71,7 +70,7 @@ fun LinearLayout.divider(top: Int = 0) = put(View(context).apply { setBackground
 fun Context.label(value: CharSequence, size: Int = 15, color: Int = ink, bold: Boolean = false,
                   align: Int = Gravity.START or Gravity.CENTER_VERTICAL) = TextView(this).apply {
     textSize = size.toFloat()
-    text = context.styledEmoji(value, textSize)
+    text = value
     setTextColor(context.sectionColor(color))
     typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
     if (context.sectionStyle) financeFont(if (bold) 710 else 550)

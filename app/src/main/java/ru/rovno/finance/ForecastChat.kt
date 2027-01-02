@@ -847,7 +847,7 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
         }
         if(draft.welcome) {
             fun system(text:String)=rows.system(text) {
-                body.put(label(text,13,ChatStyle.secondary,false,Gravity.CENTER).financeFont(550),top=6)
+                body.put(label(text,13,ChatStyle.secondary,false,Gravity.CENTER).financeFont(550).also { it.chatSymbols(text) },top=6)
             }
             lateinit var counter:android.widget.TextView
             lateinit var joins:List<View>

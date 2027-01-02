@@ -169,13 +169,14 @@ internal fun Context.loadCopy(uri: Uri): ByteArray =
 
 // Bit 0 used to select a discontinued layout. Copies without a new theme flag open in dark mode.
 private const val HAS_THEME = 1 shl 6
-private val options = listOf("darkTheme","appleEmoji","prefer_2gis","hidden","faceDown","hideDecor")
+// Bits 1 and 5 belong to retired appearance options. Keep the remaining bit positions stable.
+private val options = mapOf(0 to "darkTheme", 2 to "prefer_2gis", 3 to "hidden", 4 to "faceDown")
 private fun Context.option(i: Int) = getSharedPreferences(if(i<3) "MainActivity" else "balance",0)
 internal fun Context.restoreOptions(flags: Int) {
     val current=if(flags and HAS_THEME==0) flags or 1 else flags
-    options.forEachIndexed { i,name -> option(i).edit().putBoolean(name,current and (1 shl i)!=0).apply() }
+    options.forEach { (i,name) -> option(i).edit().putBoolean(name,current and (1 shl i)!=0).apply() }
 }
-private fun Context.flags() = HAS_THEME or options.indices.sumOf { i -> if(option(i).getBoolean(options[i],i==0)) 1 shl i else 0 }
+private fun Context.flags() = HAS_THEME or options.entries.sumOf { (i,name) -> if(option(i).getBoolean(name,i==0)) 1 shl i else 0 }
 private val copyLock = Any()
 internal fun Context.saveCopy(db: Ledger, manual: Uri? = null, scheduled: Boolean = false) = synchronized(copyLock) {
     if(scheduled && !autoCopies()) return@synchronized
