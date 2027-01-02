@@ -31,7 +31,8 @@ internal class BudgetDialogue(live:Forecast) {
     var quick=!live.historyReady
         private set
     val needsBalance get()=live.needsOpeningBalance ||
-        (quick && live.limit==null && !live.hasCash && step==BudgetStep.LIMIT && review==null)
+        (live.limit==null && !live.hasCash && step==BudgetStep.LIMIT && review==null && !planningNext &&
+            (quick || (live.balanceKnown && live.balance.signum()==0)))
     fun updateBalance(data:Forecast) {
         live=data
         // Keep the user's answers, including the snapshot of a completed plan.
@@ -491,5 +492,7 @@ internal fun Forecast.quickResult(hidden:Boolean):String {
     val cash=if(balance<target-spent) "Расчёт ограничен балансом. " else ""
     val result=if(dailyGuide.signum()==0) "Свободных денег почти нет." else
         "${left.chatRubles()} на ${days.daysText()} — это ${dailyGuide.chatRubles()} в день."
-    return "$cash$note$result Когда накопится история трат, помогу отложить запас и подобрать норму точнее."
+    val rounding=if(dailyGuide.signum()>0 && dailyGuide*days.toBigDecimal()<left)
+        " Округлил вниз до копеек, чтобы не выйти за доступную сумму." else ""
+    return "${cash}${note}Быстрый расчёт до конца периода, включая сегодня. $result$rounding"
 }

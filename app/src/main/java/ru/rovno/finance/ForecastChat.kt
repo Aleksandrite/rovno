@@ -821,7 +821,9 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
         fun askBalance() {
             val openingBalance=source.needsOpeningBalance || source.balance.signum()==0
             val action=if(openingBalance) "Указать остаток" else "Добавить доход"
-            val message=if(openingBalance && !source.needsOpeningBalance)
+            val message=if(source.balanceKnown && source.balance.signum()==0 && !source.needsOpeningBalance)
+                "Сейчас на балансе ноль. Если у вас есть деньги, укажите текущий остаток."
+                else if(openingBalance && !source.needsOpeningBalance)
                 "Пока не знаю, сколько у вас денег. Укажите остаток, и я посчитаю, сколько можно тратить в день."
                 else source.cashMessage(SpendingMode.BALANCED,privacy.hidden)
             bubbles(SpendingMode.BALANCED,message)
@@ -835,6 +837,7 @@ internal fun MainActivity.prepareForecastChat(source:Forecast,draft:BudgetDialog
                     refresh(true)
                 }
             }
+            reply("Позже",false,null,0,opensForm=true) { sheet.close() }
             finish()
         }
         if(!archived && source.needsOpeningBalance) return askBalance()

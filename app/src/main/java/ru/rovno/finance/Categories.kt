@@ -65,11 +65,11 @@ internal fun MainActivity.pickCategoryIcon(selected: String?, automatic: (() -> 
     fun render() {
         grid.removeAllViews()
         val query = search.value
-        val icons = financeArt.filterValues { it.title.contains(query, ignoreCase = true) }
+        val icons = matchingIcons(query)
         if (icons.isEmpty()) {
             grid.put(label("Значки не найдены", 15, FinanceStyle.secondary).financeFont(550), top = 12)
         }
-        for (line in icons.keys.chunked(columns)) {
+        for (line in icons.chunked(columns)) {
             val bar = grid.put(row(), top = 4)
             for (id in line) {
                 val slot = bar.put(column().apply { gravity = Gravity.CENTER }, 0, 52.dp, 1f)

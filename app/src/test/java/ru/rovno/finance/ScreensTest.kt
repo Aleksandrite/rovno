@@ -264,9 +264,9 @@ class ScreensTest {
             assertNull(dialogRoot.find("Назад"))
             assertNull(dialogRoot.find("Дальше"))
             capture(dialogRoot,"budget-keeper",320,760)
-            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.contains("В пределах установленного лимита") }
+            val keeper=dialogRoot.all().filterIsInstance<TextView>().single { it.text.contains("Рекомендую отложить") }
             assertTrue((keeper.text as android.text.Spanned).getSpans(0,keeper.length(),ChatMoneySpan::class.java).size>=2)
-            assertTrue(keeper.text.endsWith("Какую сумму фиксируем?"))
+            assertTrue(keeper.text.endsWith("Сколько отложим?"))
             for(amount in listOf("60\u00a0730.76\u00a0₽","12\u00a0146.15\u00a0₽")) {
                 val pos=keeper.text.indexOf(amount)
                 assertTrue(pos>=0)
@@ -1118,6 +1118,14 @@ class ScreensTest {
             dialogRoot.click("Закрыть")
             advance()
             Ledger(host).use { assertTrue(it.history().isEmpty()) }
+            assertNotNull(dialogRoot.find("Отправить · Указать остаток"))
+            assertNull(dialogRoot.find("Отправить · Своя сумма"))
+            send("Позже")
+            assertNull(dialogRootOrNull())
+            assertFalse(host.forecastPrefs.contains(Period().budgetKey))
+            root.click("Лимит")
+            advance()
+            if (dialogRoot.find("Отправить · Давайте начнём") != null) send("Давайте начнём")
             send("Указать остаток")
             dialogRoot.all().filterIsInstance<EditText>().first().setText("20000")
             dialogRoot.click("Записать доход")
@@ -1314,7 +1322,7 @@ class ScreensTest {
             await { root.find("Баланс: −1 250 ₽")!=null }
             root.click("Обсудить прогноз")
             ui.idleFor(Duration.ofSeconds(10))
-            assertNotNull(dialogRoot.find("Упс, ушли в минус на "+1250.toBigDecimal().chatRubles()+" 🙈"))
+            assertNotNull(dialogRoot.find("Не хватает "+1250.toBigDecimal().chatRubles()+"."))
             dialogRoot.click("Закрыть")
             ui.idleFor(Duration.ofSeconds(1))
             root.click("Добавить доход")
@@ -4256,6 +4264,13 @@ class ScreensTest {
         assertTrue(icon.sameAs(render()))
     }
 
+    @Test fun perlaWalletIcon() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val sample=ctx.row().apply { setBackgroundColor(FinanceStyle.bar) }
+        sample.put(FinanceGlass(ctx,"fin:wallet"),90.dp,90.dp)
+        capture(sample,"perla-wallet",90,90)
+    }
+
     @Test fun financeMobileIcons() {
         val ctx=RuntimeEnvironment.getApplication()
         val keys=listOf("bear","refund","work","cake","taxi","bike","paw","leaf","shirt","art","food","ticket")
@@ -4371,6 +4386,15 @@ class ScreensTest {
             assertEquals(financeArt.values.toSet().size,choices.size)
             assertEquals(financeArt.values.toSet(),choices.toSet())
             capture(dialogRoot,"finance-art")
+            val search=dialogRoot.all().filterIsInstance<EditText>().single()
+            for (term in listOf("автомобиль","МАШИНА","тачка","car","  Авто  машина ")) {
+                search.setText(term)
+                assertEquals("fin:car",dialogRoot.all().filterIsInstance<FinanceGlass>().first().iconId)
+            }
+            search.setText("кошелек")
+            assertNotNull(dialogRoot.find("Значок «Кошелёк»"))
+            search.setText("")
+            assertEquals(financeArt.keys.toList(),dialogRoot.all().filterIsInstance<FinanceGlass>().map { it.iconId }.toList())
         } finally { controller.pause().stop().destroy() }
     }
 

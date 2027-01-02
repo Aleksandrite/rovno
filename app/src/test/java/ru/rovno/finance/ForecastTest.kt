@@ -7,6 +7,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ForecastTest {
+    @Test fun warningUsesWholeMonthAndQuickPlanUsesRemainingDays() {
+        val date=LocalDate.of(2026,4,14)
+        val f=Forecast(Period(YearMonth.from(date)),date,2000.toBigDecimal(),0.toBigDecimal(),
+            4000.toBigDecimal(),emptyList(),emptyList(),simpleBudget=true)
+        for (mode in SpendingMode.entries) {
+            val review=LowReview(1000.toBigDecimal(),mode,false)
+            val warning=review.question(f,false)
+            assertTrue(warning.contains("30 дней"))
+            assertTrue(warning.contains("33.33"))
+            assertTrue(warning.contains("округлено"))
+            assertFalse(review.question(f,true).any(Char::isDigit))
+            assertTrue(review.copy(next=true).question(f,false).contains("31 день"))
+        }
+        val quick=f.quickResult(false)
+        assertTrue(quick.contains("17 дней"))
+        assertTrue(quick.contains("117.64"))
+        assertTrue(quick.contains("вниз"))
+    }
+
     private val today=LocalDate.of(2026,12,22)
     private val data=Forecast(Period(YearMonth.from(today)),today,44000.toBigDecimal(),
         28000.toBigDecimal(),32730.toBigDecimal(),List(8) { 2000.toBigDecimal() },emptyList())

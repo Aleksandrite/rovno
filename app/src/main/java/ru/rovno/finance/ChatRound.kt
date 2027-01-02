@@ -63,7 +63,7 @@ internal data class LowReview(val amount:BigDecimal,val mode:SpendingMode,val ne
         if(!next && !source.hasCash) return when(mode) {
             SpendingMode.SAVE -> "Лимит на $period — $value. Сумма очень низкая. Подтвердите её перед сохранением."
             SpendingMode.BALANCED -> "$value на $period — очень низкий лимит. Оставим его или изменим сумму?"
-            SpendingMode.FREE -> "$value на $period? Жёстко! Так и задумано? 😅"
+            SpendingMode.FREE -> "Лимит на $period — $value. Сумма небольшая. Оставим так?"
         }
         val daily=if(hidden) HIDDEN_AMOUNT else rate.chatRubles()
         val note=if(source.enough) "" else when(mode) {
@@ -76,7 +76,13 @@ internal data class LowReview(val amount:BigDecimal,val mode:SpendingMode,val ne
             SpendingMode.BALANCED -> Chat.lowBalance(value,whenDue,daily)
             SpendingMode.FREE -> Chat.lowFree(value,whenDue,daily)
         }
-        return listOf(note,text).filter { it.isNotBlank() }.joinToString("\n")
+        val basis=if(hidden) "" else {
+            val rounding=if((rate*days.toBigDecimal()).compareTo(amount)!=0)
+                " Среднее округлено до копеек." else ""
+            val remaining=if(next) "" else " Быстрый расчёт делит доступный остаток на оставшиеся дни."
+            "Для сравнения взят весь $period (${days.daysText()}).$rounding$remaining"
+        }
+        return listOf(text,basis,note).filter { it.isNotBlank() }.joinToString("\n")
     }
 }
 
@@ -85,21 +91,21 @@ internal fun Forecast.cashMessage(mode:SpendingMode,hidden:Boolean):String {
     if(needsOpeningBalance) return "Расходы уже записаны, а поступлений нет. Укажите остаток на сегодня, чтобы рассчитать доступную сумму."
     if(!balanceKnown) return when(mode) {
         SpendingMode.SAVE -> "Поступления пока не учтены. Расчёт будет плановым."
-        SpendingMode.BALANCED -> "Доход пока не записан. Пока рассчитаем сумму по лимиту."
-        SpendingMode.FREE -> "Пока прикинем по плану 😉 Когда запишете доход, я пересчитаю."
+        SpendingMode.BALANCED -> "Доход не записан. Пока ориентируемся на лимит."
+        SpendingMode.FREE -> "Пока ориентируемся на план. После записи дохода я пересчитаю."
     }
     if(almostNoCash) return "Свободных денег почти нет. Проверьте, все ли доходы записаны."
     if(hidden) return "Свободных денег нет. Проверьте, все ли доходы учтены."
     if(balance.signum()==0) return when(mode) {
         SpendingMode.SAVE -> "Свободных средств нет. Рекомендую проверить, все ли поступления учтены."
         SpendingMode.BALANCED -> "Баланс сейчас нулевой. Давайте проверим, все ли доходы записаны."
-        SpendingMode.FREE -> "Пока только самое нужное 🙈\nЕсли деньги уже пришли, запишите доход, и я пересчитаю."
+        SpendingMode.FREE -> "Сейчас свободных денег нет. Если деньги уже пришли, запишите доход."
     }
     val deficit=balance.abs().chatRubles()
     return when(mode) {
         SpendingMode.SAVE -> "На текущую дату баланс отрицательный: −$deficit. Рекомендую ограничиться необходимыми расходами и проверить, все ли поступления учтены."
         SpendingMode.BALANCED -> "Сейчас расходы превышают доступные деньги на $deficit. Давайте проверим доходы и решим, какие траты можно перенести, а какие обязательны."
-        SpendingMode.FREE -> "Упс, ушли в минус на $deficit 🙈\nПока только самое нужное\nА если деньги уже пришли, запишите доход, и я пересчитаю."
+        SpendingMode.FREE -> "Не хватает $deficit.\nЕсли деньги уже пришли, запишите доход."
     }
 }
 
@@ -110,5 +116,5 @@ internal fun SpendingMode.limitRemoved(period:String,hasCash:Boolean):String = w
         "Буду считать по балансу, а если захотите вернуть, подберём сумму вместе." else "Свободных денег пока нет. Давайте проверим доходы."
     SpendingMode.FREE -> if(hasCash)
         "Хорошо, лимит на $period убрал 👌🏻\nБуду считать по балансу, а если захотите вернуть, подберём сумму вместе"
-        else "Окей, убрал. Но свободных денег пока нет, так что берём только нужное 🙈"
+        else "Лимит снят. Свободных денег пока нет."
 }
