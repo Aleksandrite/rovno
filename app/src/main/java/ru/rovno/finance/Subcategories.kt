@@ -57,27 +57,48 @@ private fun MainActivity.subName(category: Category, names: List<String>, index:
 
 internal fun MainActivity.manageSubs(category: Category, selected: String = "",
                                      save: (Sheet, Category, String, List<Pair<String,String>>) -> Unit) {
-    val editor = Sheet(this,"Подкатегории", finance = true)
+    val editor = Sheet(this, "Подкатегории", finance = true,
+        overline = label(category.name.ifBlank { "Новая категория" }, 14, FinanceStyle.accent).financeFont().apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
     var colors = category.letterColors
     val names = category.subOptions("").toMutableList()
     val renames = mutableListOf<Pair<String,String>>()
     var current = selected
-    val top = editor.body.put(row())
-    top.put(label(category.name.ifBlank { "Новая категория" },16,ink,true),0,wrap,1f)
-    top.put(button("Готово",true) {
-        save(editor,category.copy(letterColors=colors,subcategories=names.toList(),customSubs=true),current,renames.toList())
-    }.apply { minimumHeight=42.dp; pad(14,8) },wrap,left=8)
-    editor.text("Новое название появится и в прошлых операциях этой категории. Удаление уберёт только вариант из списка.")
-    val add = editor.body.put(button("＋  Добавить подкатегорию") {},top=14)
-    val list = editor.body.put(column(),top=8)
+    editor.financeAction("Готово") {
+        save(editor, category.copy(letterColors = colors, subcategories = names.toList(), customSubs = true),
+            current, renames.toList())
+    }
+    val add = editor.body.put(row().apply {
+        gravity = Gravity.CENTER
+        minimumHeight = 52.dp
+        background = shape(tint(FinanceStyle.accent, 23), 16, tint(FinanceStyle.accent, 40))
+        put(icon(R.drawable.ic_add, FinanceStyle.accent, 20), 20.dp, 20.dp)
+        put(label("Добавить подкатегорию", 15, FinanceStyle.accent).financeFont(660), wrap, left = 8)
+    }, top = 6)
+    val list = entryGroup(editor.body, 12)
+    val hint = editor.body.put(label("Переименование обновит и прошлые операции. При удалении записи останутся в истории.",
+        14, FinanceStyle.secondary), top = 12)
     fun render() {
         list.removeAllViews()
-        if (names.isEmpty()) list.put(label("Список пуст",15,muted,false,Gravity.CENTER),top=16)
+        hint.visibility = if (names.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+        if (names.isEmpty()) {
+            list.put(icon(R.drawable.ic_grid, FinanceStyle.accent, 26, 48, FinanceStyle.chip),
+                48.dp, 48.dp, top = 20, align = Gravity.CENTER_HORIZONTAL)
+            list.put(label("Пока нет подкатегорий", 16, ink, true, Gravity.CENTER), top = 10)
+            list.put(label("Добавьте первую, чтобы разделить операции внутри категории.", 14,
+                FinanceStyle.secondary, align = Gravity.CENTER).apply { setPadding(8.dp, 0, 8.dp, 20.dp) }, top = 4)
+        }
+        val updated = category.copy(letterColors = colors)
         for ((i,title) in names.withIndex()) {
-            val line = list.put(row().apply { minimumHeight=58.dp },top=3)
-            val hasIcon = line.addSubIcon(category.copy(letterColors=colors), title, preferences.storeIcons)
-            val text = line.put(label(title,16,if (title==current) blue else ink),
-                0,wrap,1f,left=if (hasIcon) 10 else 0)
+            val line = list.put(row().apply { minimumHeight = 66.dp })
+            if (preferences.storeIcons && category.hasInitials()) {
+                line.put(subImage(updated.subIcon(title, true)), 38.dp, 38.dp)
+            }
+            line.put(label(title, 16, if (title == current) FinanceStyle.accent else ink).financeFont(610).apply {
+                pad(0, 10)
+            }, 0, wrap, 1f, left = if (line.childCount > 0) 10 else 0)
             fun rename() = subName(category.copy(letterColors=colors),names,i) { edit,value,changed ->
                 colors = changed
                 if (current.subKey()==title.subKey()) current=value
@@ -86,16 +107,16 @@ internal fun MainActivity.manageSubs(category: Category, selected: String = "",
                 edit.close()
                 render()
             }
-            text.tap { rename() }
-            line.put(roundButton(R.drawable.ic_edit,"Изменить $title",::rename),40.dp,40.dp,left=6)
+            line.tap { rename() }
+            line.put(financeButton(R.drawable.ic_edit, "Изменить $title", ::rename), 42.dp, 42.dp, left = 6)
             line.put(roundButton(R.drawable.ic_delete,"Удалить $title",{
                 confirm("Удалить подкатегорию?","«$title» исчезнет из списка. Операции останутся в истории.","Удалить") {
                     if (current==title) current=""
                     names.removeAt(i)
                     render()
                 }
-            },coral),40.dp,40.dp,left=9)
-            if (i<names.lastIndex) list.divider()
+            }, FinanceStyle.peach), 42.dp, 42.dp, left = 6)
+            if (i < names.lastIndex) list.divider().setBackgroundColor(FinanceStyle.border)
         }
     }
     add.setOnClickListener {
@@ -192,10 +213,4 @@ internal fun MainActivity.pickSub(category: Category, selected: String, done: (C
         sheet.financeAction("Добавить подкатегорию") { change(-1) }
     }
     sheet.show()
-}
-
-private fun android.widget.LinearLayout.addSubIcon(category: Category, title: String, enabled: Boolean): Boolean {
-    if (!enabled || title.isBlank() || !category.hasInitials()) return false
-    put(context.subImage(category.subIcon(title,enabled)), 30.dp, 30.dp)
-    return true
 }

@@ -10,7 +10,7 @@ import java.time.format.DateTimeFormatter
 internal val debtDay = DateTimeFormatter.ofPattern("d MMM yyyy", russian)
 private val originDate = DateTimeFormatter.ofPattern("d MMMM yyyy", russian)
 
-internal fun MainActivity.debtContact(body: LinearLayout, debt: Debt, repayment: Boolean): EditText? {
+internal fun MainActivity.debtContact(body: LinearLayout, debt: Debt?, borrowed: Boolean, repayment: Boolean): EditText? {
     val contact = body.put(row().apply {
         if (!repayment) {
             background = shape(0x0affffff, 20, FinanceStyle.border)
@@ -22,19 +22,20 @@ internal fun MainActivity.debtContact(body: LinearLayout, debt: Debt, repayment:
     }, 44.dp, 44.dp)
     fun initials(name: String) {
         avatar.text = name.trim().split(Regex("\\s+")).take(2)
-            .joinToString("") { it.take(1) }.uppercase(russian)
+            .joinToString("") { it.take(1) }.uppercase(russian).ifEmpty { if (borrowed) "↙" else "↗" }
     }
-    initials(debt.person)
+    initials(debt?.person.orEmpty())
     val lines = contact.put(column(), 0, wrap, 1f, left = 12)
     if (repayment) {
+        requireNotNull(debt)
         lines.put(label(debt.person, 17, ink, true))
         val date = debt.first.time.format(originDate)
         val principal = debt.first.amount.rubles().replace(' ', '\u00a0')
         lines.put(label("Долг от $date · $principal", 14, muted), top = 3)
         return null
     }
-    val caption = lines.put(label(if (debt.borrowed) "У кого взял" else "Кому дал", 13, muted))
-    val name = lines.put(input("Имя человека", debt.person, limit = 80).financeFont(650).apply {
+    val caption = lines.put(label(if (borrowed) "У кого взял" else "Кому дал", 13, muted))
+    val name = lines.put(input("Имя человека", debt?.person.orEmpty(), limit = 80).financeFont(650).apply {
         id = View.generateViewId()
         background = null
         minimumHeight = 28.dp
@@ -54,14 +55,15 @@ internal fun MainActivity.debtContact(body: LinearLayout, debt: Debt, repayment:
     return name
 }
 
-internal fun MainActivity.debtEditAmount(body: LinearLayout, debt: Debt, original: Entry, repayment: Boolean): EditText {
+internal fun MainActivity.debtAmount(body: LinearLayout, debt: Debt?, original: Entry?, borrowed: Boolean, repayment: Boolean): EditText {
     val panel = body.put(BalancePanel(this, finance = true).apply { pad(17, 15) }, top = 14)
-    val color = if (debt.borrowed) FinanceStyle.peach else FinanceStyle.mint
+    val color = if (borrowed) FinanceStyle.peach else FinanceStyle.mint
+    panel.waveColor = tint(color, 28)
     val line = panel.put(row())
     val numbers = line.put(column(), 0, wrap, 1f)
     val caption = numbers.put(label(if (repayment) "Сумма возврата" else "Сумма долга", 14, muted))
     val value = numbers.put(row())
-    val amount = value.put(entryAmountField(original.amount.exact(), color).apply {
+    val amount = value.put(entryAmountField(original?.amount?.exact().orEmpty(), color).apply {
         setSelectAllOnFocus(true)
     }, 0, wrap, 1f)
     caption.labelFor = amount.id
@@ -72,6 +74,11 @@ internal fun MainActivity.debtEditAmount(body: LinearLayout, debt: Debt, origina
     line.put(icon(R.drawable.ic_calculator, FinanceStyle.accent, 35, 48, description = "Калькулятор").apply {
         tap { openCalculator(amount, false) }
     }, 48.dp, 48.dp)
+    if (original == null) {
+        amount.watch { amount.error = null }
+        return amount
+    }
+    requireNotNull(debt)
     panel.divider(12).setBackgroundColor(FinanceStyle.border)
     val footer = panel.put(row(), top = 11)
     val size = if (compactEntry) 12 else 14
