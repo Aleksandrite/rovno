@@ -1,12 +1,14 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="36dp" android:height="36dp" android:viewportWidth="100" android:viewportHeight="100">
-    <path android:fillType="evenOdd" android:pathData="M8 26L49 6L91 26L72 35L32 15L25 19L65 39L50 46ZM7 33L46 53V95L7 75ZM54 53L68 46V62L76 58V42L93 33V75L54 95Z" android:strokeWidth="1.1" android:strokeColor="#65ffffff" android:strokeLineJoin="round">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startX="7" android:startY="92" android:endX="93" android:endY="8">
-                <item android:offset="0.0" android:color="#fcf9ff"/>
-                <item android:offset="0.5" android:color="#c4bed4"/>
-                <item android:offset="1.0" android:color="#e7e1ef"/>
-            </gradient>
-        </aapt:attr>
-    </path>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="36dp" android:height="36dp" android:viewportWidth="96" android:viewportHeight="96">
+  <path android:fillType="evenOdd" android:pathData="M48 5 Q52 5 56 7 L79 18.5 Q83.98 20.99 86.54 24.79 Q89 28.5 89 33 V63 C89 70 86 74 79 77.5 L56 89 Q48 93 40 89 L17 77.5 Q7 72.5 7 63 V33 Q7 28.5 9.46 24.79 Q12.02 20.99 17 18.5 L40 7 Q44 5 48 5Z">
+    <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="84" android:startY="4" android:endX="14" android:endY="93"><item android:offset="0" android:color="#e6e1f0"/><item android:offset="0.5" android:color="#c9c2d7"/><item android:offset="1" android:color="#f2eff8"/></gradient></aapt:attr>
+  </path>
+  <path android:fillType="evenOdd" android:pathData="M48 39 L86.54 24.79 Q89 28.5 89 33 V63 C89 70 86 74 79 77.5 L56 89 Q52 91 48 91Z">
+    <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="12" android:startY="8" android:endX="69" android:endY="87"><item android:offset="0" android:color="#e4deef"/><item android:offset="0.5" android:color="#aba3bf"/><item android:offset="1" android:color="#c7c0d5"/></gradient></aapt:attr>
+  </path>
+  <path android:fillType="evenOdd" android:pathData="M9.46 24.79 Q12.02 20.99 17 18.5 L40 7 Q48 3 56 7 L79 18.5 Q83.98 20.99 86.54 24.79 L55 40.56 Q48 44.06 41 40.56Z">
+    <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="33" android:startY="3" android:endX="68" android:endY="88"><item android:offset="0" android:color="#ffffff"/><item android:offset="0.5" android:color="#fbf9fe"/><item android:offset="1" android:color="#e6e1ef"/></gradient></aapt:attr>
+  </path>
+  <path android:fillType="evenOdd" android:pathData="M25 14.5 L38.5 7.75 L75.5 26.25 Q77 27 77 30 V48.5 Q77 50.8 74.6 52 L66.4 56 Q63 57.7 63 54.2 V36 Q63 33.5 60.5 32.25Z">
+    <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="20" android:startY="18" android:endX="62" android:endY="70"><item android:offset="0" android:color="#958aa9"/><item android:offset="0.5" android:color="#6e6484"/><item android:offset="1" android:color="#564d6b"/></gradient></aapt:attr>
+  </path>
 </vector>

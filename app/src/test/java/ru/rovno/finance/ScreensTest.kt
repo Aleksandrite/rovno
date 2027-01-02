@@ -4264,11 +4264,17 @@ class ScreensTest {
         assertTrue(icon.sameAs(render()))
     }
 
-    @Test fun perlaWalletIcon() {
+    @Test fun roundedCatalogIcons() {
         val ctx=RuntimeEnvironment.getApplication()
-        val sample=ctx.row().apply { setBackgroundColor(FinanceStyle.bar) }
-        sample.put(FinanceGlass(ctx,"fin:wallet"),90.dp,90.dp)
-        capture(sample,"perla-wallet",90,90)
+        val sample=ctx.row().apply { setBackgroundColor(FinanceStyle.bar); pad(8) }
+        val items=listOf("кошелёк" to "fin:wallet", "посылка" to "fin:box", "чек" to "fin:bill")
+        for ((term,id) in items) {
+            assertEquals(id, matchingIcons(term).first())
+            val icon=FinanceGlass(ctx,id)
+            assertEquals("Значок «${financeArt.getValue(id).title}»", icon.contentDescription)
+            sample.put(icon,90.dp,90.dp,left=if(sample.childCount==0) 0 else 8)
+        }
+        capture(sample,"rounded-icons",302,106)
     }
 
     @Test fun financeMobileIcons() {

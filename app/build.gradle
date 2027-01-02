@@ -43,8 +43,8 @@ android {
         minSdk 26
         targetSdk 35
         buildConfigField 'String', 'RECEIVER_URL', groovy.json.JsonOutput.toJson(receiverUrl ?: 'https://example.invalid')
-        versionCode 76
-        versionName '2.2.38'
+        versionCode 77
+        versionName '2.2.39'
         manifestPlaceholders = [appLabel: 'Ровно']
     }
 
