@@ -84,6 +84,7 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
     private var clearPad: () -> Unit = {}
     val sheets = mutableSetOf<Sheet>()
     var picker: android.app.Dialog? = null
+    private var leaveRecovery: (() -> Unit)? = null
     private var mode = PinAction.UNLOCK
     private var started = false
     private var pendingResult: (() -> Unit)? = null
@@ -112,6 +113,7 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
         val wasLocked = gate != null
         gate?.let { root.removeView(it) }
         gate = null
+        leaveRecovery = null
         clearPad = {}
         if (wasLocked && host.resumed && !host.isFinishing) {
             host.resumeContent()
@@ -119,6 +121,7 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
         }
         secure(store.enabled)
         for (i in 0 until root.childCount) root.getChildAt(i).visibility = View.VISIBLE
+        host.syncNavigation()
         sheets.toList().forEach { it.reveal() }
         if (!started) {
             started = true
@@ -130,12 +133,14 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
     }
 
     fun back() {
+        leaveRecovery?.let { it(); return }
         if (mode == PinAction.UNLOCK) host.moveTaskToBack(true) else finish()
     }
 
     fun show(action: PinAction) = with(host) {
         if (action == PinAction.ENABLE && store.enabled) return@with
         clearPad()
+        leaveRecovery = null
         mode = action
         secure(true)
         host.privacy.pause()
@@ -151,17 +156,19 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
         var size = 0
         val panel = column().apply {
             gravity = Gravity.CENTER
-            pad(20, 24)
-            put(icon(R.drawable.ic_shield, FinanceStyle.accent, 32, 60, FinanceStyle.chip), 60.dp, 60.dp)
-            put(label("Ровно", 26, ink, true, Gravity.CENTER), top = 14)
+            pad(26, 34)
+            put(settingsShield(), 68.dp, 75.dp)
+            if (action == PinAction.UNLOCK) put(label("Ровно", 24, ink, true, Gravity.CENTER).financeFont(760), top = 12)
         }
-        val prompt = panel.put(label("", 18, ink, true, Gravity.CENTER), top = 22)
-        val dots = panel.put(label("", 23, FinanceStyle.accent, true, Gravity.CENTER), top = 16)
+        val prompt = panel.put(label("", 22, ink, true, Gravity.CENTER).financeFont(745), top = 18)
+        val dots = panel.put(label("", 23, FinanceStyle.accent, true, Gravity.CENTER).apply { letterSpacing=.07f }, top = 16)
         val status = panel.put(label("", 14, muted, false, Gravity.CENTER).apply { minLines = 2 }, top = 10)
         fun update() {
             prompt.text = when {
                 action == PinAction.UNLOCK -> "Введите PIN-код"
+                checking && action == PinAction.DISABLE -> "Отключить PIN-код"
                 checking -> "Введите текущий PIN-код"
+                first == null && action == PinAction.CHANGE -> "Введите новый PIN-код"
                 first == null -> "Придумайте PIN-код"
                 else -> "Повторите PIN-код"
             }
@@ -212,6 +219,7 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
             } finally { reset() }
         }
         update()
+        if (action == PinAction.DISABLE) status.text = "Введите текущий PIN-код. Вход будет доступен без кода."
         if (action == PinAction.ENABLE) status.text = "Запомните 6 цифр. Для сброса PIN заранее сохраните ключ восстановления."
         val pad = panel.put(column(), minOf(294, resources.configuration.screenWidthDp - 48).dp, top = 8)
         for (i in 0..3) {
@@ -234,18 +242,43 @@ internal class AppLock(private val host: MainActivity, private val root: LinearL
         }
         if (action != PinAction.UNLOCK) panel.put(button("Отмена") { back() }, 180.dp, top = 18)
         if (action == PinAction.UNLOCK && copies.getBoolean("ready",false)) {
-            val recovery = panel.put(keyInput().apply { visibility = View.GONE },top=12)
-            panel.put(button("Забыли PIN?") {
-                if(recovery.visibility != View.VISIBLE) {
-                    recovery.visibility = View.VISIBLE
-                    status.text = "Введите ключ восстановления этого телефона, чтобы отключить PIN и сохранить записи."
-                } else if(runCatching { MessageDigest.isEqual(parseKey(recovery.text.toString()),copyKey()) }.getOrDefault(false)) {
+            val form = panel.put(column().apply { visibility = View.GONE })
+            val recovery = form.put(keyInput().apply {
+                background = FinanceStyle.inputBox()
+                setTextColor(ink)
+            }, top = 12)
+            val submit = form.put(button("Отключить PIN-код", true) {
+                if (runCatching { MessageDigest.isEqual(parseKey(recovery.value), copyKey()) }.getOrDefault(false)) {
                     recovery.text.clear()
                     store.set(null)
                     this@AppLock.finish()
                     message("PIN отключён. Установите новый код в настройках.")
-                } else status.text = "Ключ не подходит"
-            },top=10)
+                } else recovery.invalid("Ключ не подходит")
+            }, top = 16)
+            submit.background = shape(FinanceStyle.accent, 16)
+            submit.setTextColor(0xff191c32.toInt())
+            form.put(button("Отмена") { this@AppLock.back() }, top = 10)
+            lateinit var forgot: android.widget.TextView
+            forgot = panel.put(button("Забыли PIN?") {
+                reset()
+                prompt.text = "Забыли PIN-код?"
+                status.text = "Введите ключ восстановления этого телефона, чтобы отключить PIN и сохранить записи."
+                dots.visibility = View.GONE
+                pad.visibility = View.GONE
+                forgot.visibility = View.GONE
+                form.visibility = View.VISIBLE
+                leaveRecovery = {
+                    leaveRecovery = null
+                    recovery.text.clear()
+                    recovery.error = null
+                    form.visibility = View.GONE
+                    status.text = ""
+                    pad.visibility = View.VISIBLE
+                    dots.visibility = View.VISIBLE
+                    forgot.visibility = View.VISIBLE
+                    update()
+                }
+            }, top = 10)
         }
         gate = root.put(ScrollView(host).apply {
             setBackgroundColor(FinanceStyle.canvas)

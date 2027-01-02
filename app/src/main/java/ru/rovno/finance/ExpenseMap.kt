@@ -96,7 +96,7 @@ internal fun MainActivity.mapScreen(report: Report, active: List<YearMonth>, poi
                 empty.put(button("Сбросить фильтры") { mapCategory=null; mapSub=null; refresh() },top=14)
             } else {
                 empty.put(label("На карте видны покупки с сохранённым местом за выбранный период.",15,muted,false,Gravity.CENTER),top=8)
-                empty.put(button("Настройки геометок") { go(Page.SETTINGS) },top=16)
+                empty.put(button("Настройки геометок") { openSettings(SettingsSection.LOCATION) },top=16)
             }
         } else {
             val map = ExpenseMapView(this@mapScreen,visible,cats,false) { picked -> purchases(picked,cats) }

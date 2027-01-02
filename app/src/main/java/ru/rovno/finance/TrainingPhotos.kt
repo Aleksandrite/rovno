@@ -108,17 +108,59 @@ internal class TrainingPhotos(private val context: Context) {
     }
 }
 
-internal fun MainActivity.consentDialog() {
+internal fun MainActivity.trainingSettings(body: android.widget.LinearLayout) {
+    val hero = settingsHero(body, "Обучение модели", "Фото чеков", "", "fin:camera")
+    hero.put(communityCounter(), top = 5)
+    val options = settingPanel(body)
+    val summary = column()
+    fun update() {
+        summary.removeAllViews()
+        if (samples.enabled || samples.legacy) {
+            if (samples.legacy) settingsHint(summary, "Прежние снимки остались на телефоне. Они не попадут в очередь отправки.")
+            settingRow(settingPanel(summary), R.drawable.ic_gallery, "Посмотреть снимки",
+                "На телефоне · ${samples.files().size} из 30") { reviewSamples() }
+        }
+        if (samples.legacy) summary.put(button("Удалить прежние копии", danger = true) {
+            confirm("Удалить копии?", "Оригиналы и операции сохранятся.", "Удалить") {
+                samples.revoke()
+                update()
+            }
+        }, top = 10)
+    }
+    lateinit var control: android.widget.Switch
+    control = settingSwitch(options, R.drawable.settings_upload, "Отправлять фото чеков", samples.enabled,
+        "Для улучшения распознавания товаров и цен.") { checked ->
+        if (checked && !samples.enabled) {
+            consentDialog {
+                control.isChecked = samples.enabled
+                update()
+            }
+        } else if (!checked && samples.enabled) {
+            samples.revoke()
+            update()
+            message("Согласие отозвано. Копии для обучения удалены")
+        }
+    }
+    body.put(label("Сканер работает без отправки фото. Отключение удалит местные копии. Отправленные файлы останутся у получателя.", 14, muted), top = 12)
+    body.put(summary)
+    update()
+}
+
+private fun MainActivity.consentDialog(sync: () -> Unit) {
     val sheet = Sheet(this, "Фотографии чеков")
-    sheet.text("Помогите улучшить распознавание чеков. Для этого приложению нужны ваши фото чеков.")
-    sheet.text("Приложение хранит на телефоне до 30 последних снимков (включая нераспознанные), старые заменяются. Фото из галереи без вашего выбора не читаются.")
-    sheet.text("Отправка происходит автоматически после создания снимка в сканере или его загрузки. Метаданные удаляются, но на фото могут остаться текст, лица и QR-коды.")
-    sheet.text("Получатель — сервер разработчика «Ровно». При отсутствии связи приложение повторит отправку позже.")
-    sheet.text("Отключение удалит местные копии. Уже отправленные файлы останутся. Сканер работает и без разрешения.")
-    sheet.action("Разрешаю") {
+    sheet.onClosing = sync
+    sheet.text("Помогите улучшить распознавание товаров и цен. Сканер работает и без этого разрешения.")
+    val info = settingPanel(sheet.body)
+    settingRow(info, R.drawable.settings_upload, "Кому отправляются фото",
+        "На сервер разработчика «Ровно» автоматически после съёмки или выбора файла в сканере. Без связи отправка повторится позже.")
+    settingRow(info, R.drawable.ic_gallery, "Что хранится на телефоне",
+        "До 30 последних фото, включая нераспознанные. Старые заменяются. Из галереи читаются только выбранные снимки.")
+    settingRow(info, R.drawable.ic_eye, "Что видно на снимке",
+        "Метаданные удаляются. На фото могут остаться текст, лица и QR-коды.")
+    sheet.text("При отключении удалятся местные копии. Уже отправленные файлы останутся у получателя.")
+    sheet.action("Разрешить автоотправку") {
         samples.allow()
         sheet.close()
-        refresh(true)
     }
     sheet.body.put(button("Отмена") { sheet.close() }, top = 10)
     sheet.show()
@@ -128,12 +170,16 @@ internal fun MainActivity.reviewSamples() {
     val sheet = Sheet(this, "Снимки для обучения")
     val list = samples.files().toMutableList()
     if (list.isEmpty()) {
-        sheet.text("Здесь появятся новые чеки после сканирования.")
+        settingsHero(sheet.body, "Сканер", "Снимков пока нет", "Здесь появятся новые чеки после сканирования.", "fin:camera")
+        sheet.financeAction("Готово") { sheet.close() }
         sheet.show()
         return
     }
     val count = sheet.body.put(label("", 15, muted))
     val image = sheet.body.put(ImageView(this).apply {
+        background = shape(FinanceStyle.bar, 18, FinanceStyle.border)
+        clipToOutline = true
+        pad(10)
         scaleType = ImageView.ScaleType.FIT_CENTER
         contentDescription = "Предпросмотр чека"
     }, fill, 290.dp, top = 10)
@@ -168,12 +214,13 @@ internal fun MainActivity.reviewSamples() {
     }
     sheet.body.put(button("Удалить копию", danger = true) {
         val file = list[index]
-        if (samples.remove(file)) {
+        confirm("Удалить копию?", "Снимок удалится с телефона. Операция и уже отправленные файлы сохранятся.", "Удалить с телефона") {
+            if (!samples.remove(file)) return@confirm message("Не удалось удалить копию")
             list.removeAt(index)
             if (list.isEmpty()) sheet.close()
             else { index = index.coerceAtMost(list.lastIndex); display() }
             refresh(true)
-        } else message("Не удалось удалить копию")
+        }
     }, top = 10)
     sheet.show()
     display()

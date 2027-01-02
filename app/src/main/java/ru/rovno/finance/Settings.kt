@@ -1,7 +1,18 @@
 package ru.rovno.finance
 
+import android.view.Gravity
 import android.view.View
-import android.widget.Switch
+import android.widget.*
+
+internal enum class SettingsSection(val title: String, val icon: Int) {
+    SECURITY("Вход и безопасность", R.drawable.ic_shield),
+    APPEARANCE("Внешний вид", R.drawable.settings_brush),
+    CARDS("Мои карты", R.drawable.ic_card),
+    LOCATION("Местоположение", R.drawable.ic_location),
+    BACKUP("Резервные копии", R.drawable.settings_folder),
+    TRAINING("Распознавание чеков", R.drawable.ic_scan),
+    CSV("Операции в CSV", R.drawable.ic_debts)
+}
 
 fun MainActivity.toggle(title: String, enabled: Boolean) = Switch(this).apply {
     text = title
@@ -12,73 +23,185 @@ fun MainActivity.toggle(title: String, enabled: Boolean) = Switch(this).apply {
     isChecked = enabled
 }
 
-fun MainActivity.settings(): View = header().apply {
-    fun section(name: String): android.widget.LinearLayout {
-        put(label(name, 18, ink, true), top=19, left=3)
-        return put(panel().apply { pad(16, 14) }, top=9)
+internal fun MainActivity.settingsShield() = ImageView(this).apply {
+    setImageResource(R.drawable.settings_shield)
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+}
+
+internal fun MainActivity.settingPanel(parent: LinearLayout) =
+    parent.put(panel().apply { pad(15, 1) }, top = 12)
+
+internal fun MainActivity.settingRow(parent: LinearLayout, res: Int, title: String, detail: String? = null,
+                                     tile: Boolean = false, action: (() -> Unit)? = null): LinearLayout {
+    if (parent.childCount > 0) parent.divider().setBackgroundColor(FinanceStyle.border)
+    val line = parent.put(row().apply {
+        minimumHeight = if (tile) 67.dp else 55.dp
+        pad(0, 11)
+        if (action != null) tap(action)
+    })
+    val size = if (tile) 38 else 21
+    line.put(icon(res, FinanceStyle.accent, 21, size).apply {
+        if (tile) background = shape(0x15c0c6ff, 13)
+    }, size.dp, size.dp)
+    val text = line.put(column(), 0, wrap, 1f, left = 11)
+    text.put(label(title, 15).financeFont(630))
+    if (detail != null) text.put(label(detail, 13, muted), top = 3)
+    if (action != null) line.put(icon(R.drawable.ic_next, muted, 16), 16.dp, 16.dp, left = 6)
+    return line
+}
+
+internal fun MainActivity.settingSwitch(parent: LinearLayout, res: Int, title: String, state: Boolean,
+                                        detail: String, change: (Boolean) -> Unit): Switch {
+    if (parent.childCount > 0) parent.divider().setBackgroundColor(FinanceStyle.border)
+    val line = parent.put(row().apply { pad(0, 9) })
+    line.put(icon(res, FinanceStyle.accent, 21), 21.dp, 21.dp)
+    val group = line.put(column(), 0, wrap, 1f, left = 11)
+    val control = group.put(financeSwitch(title, state).apply {
+        minimumHeight = 36.dp
+        setOnCheckedChangeListener { _, checked -> change(checked) }
+    })
+    group.put(label(detail, 13, muted), top = 2)
+    line.setOnClickListener { if (control.isEnabled) control.performClick() }
+    line.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    return control
+}
+
+internal fun MainActivity.settingsHint(parent: LinearLayout, text: String, warning: Boolean = false) {
+    val line = parent.put(row().apply {
+        background = shape(if (warning) 0x16ff9981 else 0x0db6bdff, 16, FinanceStyle.border)
+        pad(14)
+    }, top = 14)
+    line.put(icon(if (warning) R.drawable.ic_info else R.drawable.ic_shield,
+        if (warning) coral else blue, 20), 20.dp, 20.dp, align = Gravity.TOP)
+    line.put(label(text, 13, if (warning) 0xffffc1af.toInt() else 0xffced1e7.toInt()), 0, wrap, 1f, left = 10)
+}
+
+internal fun MainActivity.settingsHero(parent: LinearLayout, caption: String, title: String,
+                                       subtitle: String, art: String? = null): LinearLayout {
+    val panel = parent.put(BalancePanel(this, finance = true).apply { pad(17) }, top = 12)
+    val line = panel.put(row())
+    val content = line.put(column(), 0, wrap, 1f)
+    content.put(label(caption, 14, muted))
+    content.put(label(title, 22, ink, true).financeFont(760), top = 4)
+    if (subtitle.isNotBlank()) content.put(label(subtitle, 13, muted), top = 4)
+    line.put(if (art == null) settingsShield() else FinanceGlass(this, art), 58.dp, 58.dp, left = 10)
+    return content
+}
+
+private fun MainActivity.sectionTitle(parent: LinearLayout, title: String) =
+    parent.put(label(title, 17, ink, true), top = 18, left = 2)
+
+private fun MainActivity.settingsHome(): View = header().apply {
+    val shield = put(BalancePanel(context, finance = true).apply {
+        pad(16)
+        tap { openSettings(SettingsSection.SECURITY) }
+    }, top = 15)
+    val line = shield.put(row())
+    line.put(settingsShield(), 55.dp, 60.dp)
+    val heading = line.put(column(), 0, wrap, 1f, left = 12)
+    heading.put(label(SettingsSection.SECURITY.title, 19, ink, true))
+    val pin = access.store.enabled
+    val state = heading.put(row(), top = 5)
+    state.put(View(context).apply { background = shape(if (pin) FinanceStyle.mint else muted, 4) }, 7.dp, 7.dp)
+    state.put(label(if (pin) "PIN-код включён" else "Без PIN-кода", 13, muted), left = 7)
+    line.put(icon(R.drawable.ic_next, muted, 16), 16.dp, 16.dp)
+    fun item(group: LinearLayout, section: SettingsSection, detail: String) {
+        settingRow(group, section.icon, section.title, detail, tile = true) { openSettings(section) }
     }
+    sectionTitle(this, "Приложение")
+    val app = settingPanel(this)
+    item(app, SettingsSection.APPEARANCE, "Баланс, значки и карточки")
+    item(app, SettingsSection.CARDS, preferences.defaultCard?.let { "Основная · " + it.label } ?: "Без карты по умолчанию")
+    item(app, SettingsSection.LOCATION, (if (preferences.expenseLocations) "Геометки включены" else "Геометки выключены") + " · " + mapApp.label)
+    sectionTitle(this, "Данные")
+    val data = settingPanel(this)
+    item(data, SettingsSection.BACKUP, backupSummary())
+    item(data, SettingsSection.TRAINING, if (samples.enabled) "Автоотправка включена" else "Отправка снимков выключена")
+    item(data, SettingsSection.CSV, "Импорт и экспорт")
+    put(label("Ровно · Версия ${BuildConfig.VERSION_NAME}", 13, muted, align = Gravity.CENTER), top = 16)
+}
 
-    val login = section("Вход и безопасность")
-    val hasPin = access.store.enabled
-    login.put(label(if (hasPin) "PIN-код запрашивается при запуске и возврате в приложение."
-        else "Защитите вход в приложение кодом из шести цифр.", 14, muted), top = 8)
-    login.put(button(if (hasPin) "Изменить PIN-код" else "Установить PIN-код") {
-        access.show(if (hasPin) PinAction.CHANGE else PinAction.ENABLE)
-    }, top = 12)
-    if (hasPin) login.put(button("Отключить PIN-код", danger = true) {
-        access.show(PinAction.DISABLE)
-    }, top = 8)
+fun MainActivity.settings(): View {
+    val section = settingsSection ?: return settingsHome()
+    val body = column().apply { setPadding(16.dp, 16.dp, 16.dp, 30.dp) }
+    val top = body.put(row())
+    top.put(financeButton(R.drawable.ic_back, "Назад") { openSettings() }, 42.dp, 42.dp)
+    top.put(label(section.title, if (compactEntry) 19 else 22, ink, true), 0, wrap, 1f, left = 12)
+    when (section) {
+        SettingsSection.SECURITY -> securitySettings(body)
+        SettingsSection.APPEARANCE -> appearanceSettings(body)
+        SettingsSection.CARDS -> {
+            top.put(financeButton(R.drawable.ic_add, "Добавить карту") { cardEditor() }, 42.dp, 42.dp)
+            cardSettings(body)
+        }
+        SettingsSection.LOCATION -> locationSettings(body)
+        SettingsSection.BACKUP -> backupSettings(body)
+        SettingsSection.TRAINING -> trainingSettings(body)
+        SettingsSection.CSV -> csvSettings(body)
+    }
+    return body
+}
 
-    login.divider(14)
-    val security = login
-    security.put(financeSwitch("Скрывать суммы", privacy.hidden).apply {
-        setOnCheckedChangeListener { _, checked -> privacy.setHidden(checked, fromSettings = true) }
-    }, top = 6)
-    security.put(label("Кнопка с глазом скрывает суммы на основных экранах. В деталях и при редактировании значения видны.", 14, muted))
-    security.divider(14)
-    security.put(financeSwitch("Переключать видимость при перевороте", privacy.enabled).apply {
-        isEnabled = privacy.available
-        setOnCheckedChangeListener { _, checked -> privacy.configure(checked) }
-    }, top = 6)
-    security.put(label(if (privacy.available) "Поверните телефон экраном вниз на полсекунды. Чтобы снова показать суммы, поднимите телефон и повторите жест."
-        else "На устройстве нет акселерометра. Используйте кнопку с глазом.", 14, muted))
-    security.divider(14)
-    security.put(label("Удаление категорий", 16, ink, true), top = 14)
-    security.put(financeSwitch("Письменное подтверждение", preferences.requireWord).apply {
-        setOnCheckedChangeListener { _, checked ->
-            changeRequireWord(checked)
-        }
-    }, top = 10)
-    security.put(label("Запрашивать слово «удалить». Сохранить ли записи, приложение спросит в любом случае.",
-        14, muted))
+private fun MainActivity.securitySettings(body: LinearLayout) {
+    val pin = access.store.enabled
+    settingsHero(body, "Защита входа", if (pin) "PIN-код включён" else "Без PIN-кода",
+        if (pin) "При запуске и возврате в приложение" else "Установите код из 6 цифр")
+    if (pin) {
+        val actions = settingPanel(body)
+        settingRow(actions, R.drawable.settings_lock, "Изменить PIN-код") { access.show(PinAction.CHANGE) }
+        settingRow(actions, R.drawable.settings_unlock, "Отключить PIN-код") { access.show(PinAction.DISABLE) }
+    } else body.put(button("Установить PIN-код", true) { access.show(PinAction.ENABLE) }, top = 12)
+    sectionTitle(body, "Видимость сумм")
+    val privacyPanel = settingPanel(body)
+    settingSwitch(privacyPanel, R.drawable.ic_eye, "Скрывать суммы", privacy.hidden,
+        "В деталях и при изменении записи суммы остаются видны.") { privacy.setHidden(it, fromSettings = true) }
+    settingSwitch(privacyPanel, R.drawable.settings_flip, "Переворот телефона", privacy.enabled,
+        if (privacy.available) "Поверните телефон экраном вниз на полсекунды. Повторите жест, чтобы вернуть суммы."
+        else "Нет акселерометра. Используйте кнопку с глазом.", privacy::configure).isEnabled = privacy.available
+    sectionTitle(body, "Удаление категорий")
+    settingSwitch(settingPanel(body), R.drawable.ic_delete, "Письменное подтверждение", preferences.requireWord,
+        "Запрашивать слово «удалить». Выбор, что делать с записями, останется в любом случае.", ::changeRequireWord)
+}
 
-    val appearance = section("Внешний вид")
-    appearance.put(financeSwitch("Визуализация накоплений",showDecor).apply {
-        setOnCheckedChangeListener { _, checked ->
-            getSharedPreferences("balance",0).edit().putBoolean("hideDecor",!checked).apply()
+private fun MainActivity.appearanceSettings(body: LinearLayout) {
+    val preview = body.put(BalancePanel(this, finance = true).apply { pad(16) }, top = 14)
+    val top = preview.put(row())
+    val totals = top.put(column(), 0, wrap, 1f)
+    totals.put(label("Пример баланса", 14, muted))
+    totals.put(figure(amountText("60770.19".toBigDecimal()), 28), top = 4)
+    val decor = top.put(FinanceGlass(this, "fin:save"), 48.dp, 48.dp)
+    decor.alpha = if (showDecor && !privacy.hidden) 1f else 0f
+    preview.divider(12).setBackgroundColor(FinanceStyle.border)
+    val icons = preview.put(row(), top = 12)
+    val badges = listOf("cart" to "П", "bag" to "О", "burger" to "К").map { (art, letter) ->
+        val holder = icons.put(FrameLayout(this), 52.dp, 52.dp, left = if (icons.childCount == 0) 0 else 17)
+        holder.addView(FinanceGlass(this, "fin:$art"), 48.dp, 48.dp)
+        val badge = label(letter, 14, FinanceStyle.accent, true, Gravity.CENTER).apply {
+            background = shape(0xff393954.toInt(), 12, FinanceStyle.bar)
+            alpha = if (preferences.storeIcons) 1f else 0f
         }
-    })
-    appearance.put(label("Украшения на карточке баланса меняются вместе с суммой. Когда суммы скрыты, украшения тоже скрыты.",14,muted),top=3)
-    appearance.divider(14)
-    appearance.put(financeSwitch("Буквы подкатегорий", preferences.storeIcons).apply {
-        setOnCheckedChangeListener { _, checked ->
-            changeStoreIcons(checked)
-        }
-    })
-    appearance.put(label("Показывать первую букву подкатегории на значках магазинов, маркетплейсов и кафе.", 14, muted), top = 3)
-
-    if (this@settings.styledEmoji("🛍️",29f,true) is android.text.Spanned) {
-        appearance.divider(14)
-        appearance.put(label("Стиль эмодзи", 14, muted), top = 14)
-        val choices = appearance.put(row(), top = 8)
-        fun select(apple: Boolean) {
-            for (i in 0 until choices.childCount) {
-                val option = choices.getChildAt(i)
-                option.isSelected = (i == 1) == apple
-                option.background = if (option.isSelected) shape(tint(FinanceStyle.accent, 34), 16, FinanceStyle.accent)
-                    else FinanceStyle.inputBox()
-            }
-        }
+        holder.addView(badge, FrameLayout.LayoutParams(23.dp, 23.dp, Gravity.END or Gravity.BOTTOM))
+        badge
+    }
+    val options = settingPanel(body)
+    settingSwitch(options, R.drawable.settings_star, "Визуализация накоплений", showDecor,
+        "Украшения меняются вместе с балансом и исчезают, когда сумма скрыта.") {
+        getSharedPreferences("balance", 0).edit().putBoolean("hideDecor", !it).apply()
+        decor.animate().alpha(if (it && !privacy.hidden) 1f else 0f).setDuration(200).start()
+    }
+    settingSwitch(options, R.drawable.ic_grid, "Буквы подкатегорий", preferences.storeIcons,
+        "На значках магазинов, маркетплейсов и кафе.") { enabled ->
+        changeStoreIcons(enabled)
+        badges.forEach { it.animate().alpha(if (enabled) 1f else 0f).setDuration(200).start() }
+    }
+    if (styledEmoji("🛍️",29f,true) is android.text.Spanned) {
+        sectionTitle(body, "Стиль эмодзи")
+        val choices = body.put(object : SegmentRow(this) {
+            override fun titleAt(index: Int) = (getChildAt(index) as LinearLayout).getChildAt(1) as TextView
+        }.apply {
+            background = shape(0xff22232c.toInt(), 16, FinanceStyle.border)
+            pad(4)
+        }, top = 8)
         listOf("Система", "Apple").forEachIndexed { index, name ->
             val apple = index == 1
             choices.put(column().apply {
@@ -91,85 +214,54 @@ fun MainActivity.settings(): View = header().apply {
                 tap {
                     Appearance.apple = apple
                     getPreferences(android.content.Context.MODE_PRIVATE).edit().putBoolean("appleEmoji", apple).apply()
-                    select(apple)
+                    choices.select(index)
                 }
-            }, 0, wrap, 1f, left = index * 10)
+            }, 0, wrap, 1f)
         }
-        select(Appearance.apple)
+        choices.select(if (Appearance.apple) 1 else 0)
     }
 
-    FinanceCards(this@settings).settings(appearance)
+    val cards = FinanceCards(this)
+    settingRow(settingPanel(body), R.drawable.ic_finance, "Карточки «Финансов»", "Скрыто · ${cards.hiddenCount}") {
+        cards.settings()
+    }
+}
 
-    val top = put(row(), top=16)
-    val cards = put(panel().apply { pad(16, 14) }, top=6)
-    top.put(label("Мои карты", 20, ink, true), 0, wrap, 1f)
-    top.put(roundButton(R.drawable.ic_add, "Добавить карту", { cardEditor() }), 40.dp, 40.dp)
-    cards.put(label("Карта по умолчанию", 14, muted))
+private fun MainActivity.cardSettings(body: LinearLayout) {
     val current = preferences.defaultCard
-    cards.put(picker(current?.label ?: "Без карты", bankIcon(), 28) {
+    settingRow(settingPanel(body), R.drawable.ic_card, "Карта по умолчанию", current?.label ?: "Без карты") {
         pickCard(current?.label.orEmpty(), true) { selected ->
             query({ setDefault(selected?.id ?: 0L) }) { refresh(true) }
         }
-    }.first, top = 7)
-    if (preferences.cards.isEmpty()) {
-        cards.put(label("Добавьте карту, чтобы автоматически подставлять её в новые операции.", 14, muted), top = 14)
-        cards.put(button("Добавить карту") { cardEditor() }, top = 12)
-    } else for (card in preferences.cards) {
-        cards.divider(14)
-        val item = cards.put(row().apply { tap { cardEditor(card) } }, top = 12)
-        item.put(cardSymbol(card), 46.dp, 32.dp)
-        item.put(label(card.label, 16, ink, true), 0, wrap, 1f, left = 12)
-        item.put(icon(R.drawable.ic_edit, muted, 20, 40, description = "Изменить карту"), 40.dp, 40.dp)
     }
-
-    val location = section("Местоположение")
-    val locationHeading = location.put(row())
-    locationHeading.put(icon(R.drawable.ic_location, blue, 22), 22.dp, 22.dp)
-    locationHeading.put(financeSwitch("Геометки расходов", preferences.expenseLocations).apply {
-        setOnCheckedChangeListener { _, checked ->
-            changeExpenseLocations(checked)
+    if (preferences.cards.isNotEmpty()) {
+        sectionTitle(body,"Сохранённые карты")
+        val list = settingPanel(body)
+        for (card in preferences.cards) {
+            if (list.childCount > 0) list.divider().setBackgroundColor(FinanceStyle.border)
+            val item = list.put(row().apply { pad(0,12); minimumHeight = 60.dp; tap { cardEditor(card) } })
+            item.put(cardSymbol(card), 46.dp, 32.dp)
+            val text = item.put(column(), 0, wrap, 1f, left = 12)
+            text.put(label(card.label, 16, ink, true))
+            if (current?.id == card.id) text.put(label("По умолчанию", 13, muted), top = 3)
+            item.put(icon(R.drawable.ic_edit, muted, 19, description = "Изменить карту"), 20.dp, 20.dp)
         }
-    }, 0, wrap, 1f, left = 10)
-    location.put(label("Добавлять место покупки к новым расходам. Координаты хранятся на телефоне. При отключении прежние метки сохранятся.", 14, muted), top = 3)
-    location.put(label("Открывать геометки в",14,ink,true),top=14)
-    location.put(segment(MapApp.entries.map { it.label },mapApp.ordinal) { mapApp=MapApp.entries[it] },top=6)
-    location.put(label("Для карты и уточнения магазина загружаются участки OpenFreeMap. При открытии метки приложение карт получает координаты точки.",13,muted),top=8)
-
-    val backup = section("Резервные копии")
-    backupSettings(backup)
-    if(focusBackup) {
-        focusBackup = false
-        backup.post { (backup.parent?.parent as? android.widget.ScrollView)?.scrollTo(0,backup.top-14.dp) }
     }
-    val training = section("Обучение модели")
-    training.put(communityCounter(), top = 10)
-    val allowed = samples.enabled
-    training.put(financeSwitch("Использовать фотографии чеков для обучения", allowed).apply {
-        setOnCheckedChangeListener { _, checked ->
-            if (checked == allowed) return@setOnCheckedChangeListener
-            isChecked = allowed
-            if (allowed) {
-                samples.revoke()
-                refresh(true)
-                message("Согласие отозвано. Копии для обучения удалены")
-            } else consentDialog()
-        }
-    }, top = 10)
-    training.put(label(when {
-        allowed -> "Новые чеки автоматически отправляются разработчику. На телефоне сохранено ${samples.files().size} из 30. Отключение удалит местные копии."
-        samples.legacy -> "Автоотправка выключена. Прежние снимки остаются только на телефоне и не попадут в очередь."
-        else -> "Помогите улучшить распознавание товаров и цен. Новые фото чеков будут автоматически отправляться разработчику."
-    }, 14, muted), top = 6)
-    if (allowed || samples.legacy) training.put(button("Посмотреть снимки") { reviewSamples() }, top = 12)
-    if (samples.legacy) training.put(button("Удалить прежние копии", danger = true) {
-        confirm("Удалить копии?", "Оригиналы и операции сохранятся.", "Удалить") {
-            samples.revoke()
-            refresh(true)
-        }
-    }, top = 8)
-    put(csvPanel(), top = 14)
-    val info = put(row().apply { pad(10, 8) }, top = 14)
-    info.put(icon(R.drawable.ic_shield, muted, 21), 21.dp, 21.dp)
-    info.put(label("Данные хранятся на устройстве. Все суммы в рублях.", 13, muted), 0, wrap, 1f, left = 10)
-    put(label("Ровно · Версия ${BuildConfig.VERSION_NAME}", 14, muted, false, android.view.Gravity.CENTER), top = 18)
+    body.put(button("Добавить карту", true) { cardEditor() }, top = 14)
+    settingsHint(body,"Для новых операций подставляется выбранная карта. При записи её можно изменить.")
+}
+
+private fun MainActivity.locationSettings(body: LinearLayout) {
+    body.put(ImageView(this).apply {
+        setImageResource(R.drawable.settings_map)
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = shape(FinanceStyle.chip, 20)
+        clipToOutline = true
+    }, fill, 152.dp, top = 15)
+    settingSwitch(settingPanel(body), R.drawable.ic_location, "Геометки расходов", preferences.expenseLocations,
+        "Добавлять место покупки к новым расходам.", ::changeExpenseLocations)
+    body.put(label("Координаты хранятся на телефоне. Отключение сохранит прежние геометки.", 14, muted), top=12)
+    sectionTitle(body,"Открывать геометки в")
+    body.put(segment(MapApp.entries.map { it.label }, mapApp.ordinal) { mapApp = MapApp.entries[it] }, top=10)
+    settingsHint(body,"Для показа карты и уточнения магазина загружаются участки OpenFreeMap. При открытии метки выбранное приложение карт получит координаты.")
 }
