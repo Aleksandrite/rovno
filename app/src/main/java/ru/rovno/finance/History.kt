@@ -16,24 +16,64 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
     isFocusableInTouchMode = true
     val top = put(header())
     val heading = top.getChildAt(0) as LinearLayout
+    lateinit var searchBar: LinearLayout
+    lateinit var search: EditText
+    heading.put(financeButton(R.drawable.ic_search, "Открыть поиск") {
+        if (searchBar.visibility == View.VISIBLE) {
+            search.text.clear()
+            getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(search.windowToken,0)
+            searchBar.visibility = View.GONE
+        } else {
+            searchBar.visibility = View.VISIBLE
+            search.requestFocus()
+            search.post { getSystemService(InputMethodManager::class.java)?.showSoftInput(search,0) }
+        }
+    },40.dp,40.dp,left=6)
     heading.put(financeButton(R.drawable.ic_filter, "Фильтр по категории") {
         query({ allCategories() }) { categories ->
             if (!top.isAttachedToWindow) return@query
             val options = categories.map { it.name + " · " + it.kind.singular + if (it.archived) " · архив" else "" }
-            choose("Категория", listOf("Все категории") + options,
-                categories.indexOfFirst { it.id == historyFilter.category?.id } + 1,
+            val cards = listOf("Все карты","Без карты") + preferences.cards.map { it.label }
+            choose("Фильтры", listOf("Все категории") + options + cards,
+                categories.indexOfFirst { it.id == (historyFilter.slice ?: historyFilter.category)?.id } + 1,
                 leading = { i -> categories.getOrNull(i-1)?.let { FinanceGlass(this@historyScreen,it.icon) } }) { i ->
-                openHistory(HistoryFilter(category = categories.getOrNull(i-1), query = historyFilter.query))
+                if (i <= options.size) {
+                    val category = categories.getOrNull(i-1)
+                    if (historyFilter.window != null) {
+                        val kind = category?.kind?.let { if (it.isTransfer) Kind.TRANSFER else it }
+                        openHistory(historyFilter.copy(kind=kind, slice=category, bucket=-1))
+                    } else {
+                        openHistory(HistoryFilter(category=category, query=historyFilter.query, card=historyFilter.card))
+                    }
+                } else {
+                    val index = i-options.size-1
+                    openHistory(historyFilter.copy(card=when(index) { 0 -> null; 1 -> ""; else -> cards[index] },
+                        slice=null,bucket=-1))
+                }
             }
         }
     }, 40.dp, 40.dp, left=8)
+    if (historyFilter.category==null && historyFilter.subcategory==null) {
+        val chart = historyFilter.window != null
+        heading.put(financeButton(if(chart) R.drawable.ic_history else R.drawable.ic_history_ring,
+            if(chart) "За всё время" else "Показать диаграмму") {
+            openHistory(historyFilter.copy(window=if(chart) null else defaultHistoryWindow(),slice=null,bucket=-1))
+        },40.dp,40.dp,left=6)
+    }
+    historyFilter.card?.let { card ->
+        top.put(button(card.ifBlank { "Без карты" }+"  ×") {
+            openHistory(historyFilter.copy(card=null))
+        },top=8)
+    }
     val bar = top.put(row().apply {
         background = shape(0xff30313b.toInt(), 17, FinanceStyle.border)
         setPadding(14.dp, 8.dp, 5.dp, 6.dp)
     }, top = 12)
     val field = bar.put(column(), 0, wrap, 1f)
     field.put(label("Поиск по операциям", 13, muted))
-    val search = field.put(input("Название или комментарий", historyFilter.query).apply {
+    searchBar = bar
+    bar.visibility = if(historyFilter.query.isBlank()) View.GONE else View.VISIBLE
+    search = field.put(input("Название или комментарий", historyFilter.query).apply {
         background = null
         contentDescription = "Поиск в истории"
         minimumHeight = 36.dp
@@ -55,7 +95,7 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
     }
     fun reload(filter: HistoryFilter, delay: Long = 0) {
         filterHistory(filter, delay) { data ->
-            if (results.isAttachedToWindow) showResults(results, data, filter, 0, 0, ::hideKeyboard)
+            if (results.isAttachedToWindow) showResults(results, data, filter, 0, 0, ::hideKeyboard) { reload(it) }
         }
     }
     search.addTextChangedListener(object : TextWatcher {
@@ -81,7 +121,7 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
             else category!!.name
         top.put(button("$scope   ×") {
             hideKeyboard()
-            openHistory(HistoryFilter(query = search.text.toString()))
+            openHistory(HistoryFilter(query = search.text.toString(),card=historyFilter.card))
         }.apply {
             textSize=14f
             contentDescription="Снять фильтр"
@@ -94,7 +134,7 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
         }, top = 10)
     } else {
         top.put(segment(listOf("Все", "Расходы", "Доходы", "Переводы"), historyFilter.kind?.let { it.ordinal + 1 } ?: 0) {
-            reload(historyFilter.copy(kind = Kind.entries.getOrNull(it - 1)))
+            reload(historyFilter.copy(kind = Kind.entries.getOrNull(it - 1),slice=null,bucket=-1))
         }.apply {
             for(i in 0 until childCount) (getChildAt(i) as TextView).apply {
                 minimumHeight=40.dp
@@ -103,14 +143,16 @@ fun MainActivity.historyScreen(first: HistoryPage, firstRow: Int = 0, rowTop: In
             }
         }, top = 10)
     }
-    showResults(results, first, historyFilter, firstRow, rowTop, ::hideKeyboard)
+    showResults(results, first, historyFilter, firstRow, rowTop, ::hideKeyboard) { reload(it) }
 }
 
 private fun MainActivity.showResults(results: LinearLayout, first: HistoryPage, filter: HistoryFilter,
-                                     firstRow: Int, rowTop: Int, onScroll: () -> Unit) {
+                                     firstRow: Int, rowTop: Int, onScroll: () -> Unit, change: (HistoryFilter) -> Unit) {
+    val previous = results.tag as? HistoryFilter
+    results.tag = filter
     results.removeAllViews()
     val entries = first.entries
-    if (entries.isEmpty()) {
+    if (entries.isEmpty() && first.chart == null) {
         val empty = results.put(column().apply { gravity = Gravity.CENTER; pad(24, 8) }, fill, fill)
         val filtered = filter.query.isNotBlank() || filter.subcategory != null ||
             filter.category != null || filter.kind != null
@@ -133,8 +175,13 @@ private fun MainActivity.showResults(results: LinearLayout, first: HistoryPage, 
             setItemsCanFocus(true)
             isVerticalScrollBarEnabled = false
             pad(16, 0)
+            first.chart?.let { chart ->
+                addHeaderView(historyPanel(filter,chart,previous) {
+                    if (filter==historyFilter) change(it)
+                },null,false)
+            }
             this.adapter = adapter
-            if (firstRow > 0 || rowTop != 0) setSelectionFromTop(firstRow.coerceAtMost(entries.lastIndex), rowTop)
+            if (firstRow > 0 || rowTop != 0) setSelectionFromTop(firstRow.coerceAtMost((count-1).coerceAtLeast(0)), rowTop)
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScroll(view: AbsListView, first: Int, visible: Int, total: Int) = Unit
                 override fun onScrollStateChanged(view: AbsListView, state: Int) {
@@ -180,7 +227,7 @@ private class EntriesAdapter(
                 notifyDataSetChanged()
             }
         }
-        val cell = convertView?.tag as? EntryCell ?: EntryCell(host, ::activate)
+        val cell = convertView?.tag as? EntryCell ?: EntryCell(host, filter.window != null, ::activate)
         val entry = entries[position]
         val day = entry.time.toLocalDate()
         val newDay = position == 0 || entries[position - 1].time.toLocalDate() != day
@@ -190,7 +237,7 @@ private class EntriesAdapter(
     }
 }
 
-private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) -> Unit) {
+private class EntryCell(private val host: MainActivity, showTotal: Boolean, activate: (SwipeRow?) -> Unit) {
     val root = host.column().apply {
         tag = this@EntryCell
         layoutParams = AbsListView.LayoutParams(fill, wrap)
@@ -198,6 +245,10 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
     private val header = root.put(host.row().apply { pad(1, 2) })
     private val date = header.put(host.label("", 16, ink, true).single(), wrap)
     private val calendar = header.put(host.label("", 16, ink, true).single(), 0, wrap, 1f)
+    private val dayAmount = if (showTotal) header.put(host.figure("",14,FinanceStyle.secondary,Gravity.END).apply {
+        maxWidth = 116.dp
+        single()
+    },wrap) else null
     private val info = header.put(host.icon(R.drawable.ic_info, muted, 19, 42), 42.dp, 42.dp)
     private val divider = root.divider().apply { setBackgroundColor(0xff34353f.toInt()) }
     private var boundTotals: Totals? = null
@@ -254,6 +305,7 @@ private class EntryCell(private val host: MainActivity, activate: (SwipeRow?) ->
             val recent = relative == "Сегодня" || relative == "Вчера"
             date.text = if (recent) relative else day.historyDate()
             calendar.text = if (recent) " · " + day.historyDate() else ""
+            dayAmount?.text = host.amountText(totals.balance,true)
             info.contentDescription = "Итоги за " + relative.lowercase(russian)
         }
         symbol.historyIcon(entry, host.preferences.storeIcons, 42)

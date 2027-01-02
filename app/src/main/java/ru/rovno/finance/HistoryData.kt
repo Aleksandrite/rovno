@@ -8,10 +8,19 @@ internal data class HistoryFilter(
     val kind: Kind? = null,
     val query: String = "",
     val period: Period? = null,
-    val subcategory: String? = null
+    val subcategory: String? = null,
+    val window: HistoryWindow? = null,
+    val slice: Category? = null,
+    val bars: Boolean = false,
+    val bucket: Int = -1,
+    val card: String? = null
 ) {
-    fun read(ledger: Ledger, before: Entry? = null, limit: Int = 60) =
-        ledger.historyPage(category?.id, kind, before, limit, query, period, subcategory)
+    fun read(ledger: Ledger, before: Entry? = null, limit: Int = 60): HistoryPage {
+        val page = ledger.readPage(slice?.id ?: category?.id, kind, before, limit, query, period, subcategory,
+            window?.range(bucket), card)
+        if (before == null && window != null) page.chart = chart(ledger, window)
+        return page
+    }
 }
 
 private val word = Regex("""[\p{L}\p{N}]+""")
@@ -48,7 +57,8 @@ internal fun Period.bounds(): Array<String> {
 internal data class HistoryKey(val time: String, val id: Long)
 
 internal fun Ledger.historyCursor(categoryId: Long?, kind: Kind?, period: Period?,
-                                  before: HistoryKey?, limit: Int, movementId: Long? = null, repeatThrough: LocalDate? = null): Cursor {
+                                  before: HistoryKey?, limit: Int, movementId: Long? = null, repeatThrough: LocalDate? = null,
+                                  range: HistoryRange? = null, card: String? = null): Cursor {
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
     if (repeatThrough != null) {
@@ -68,6 +78,14 @@ internal fun Ledger.historyCursor(categoryId: Long?, kind: Kind?, period: Period
     } else if (kind != null) {
         clauses += "c.kind=?"
         args += kind.name
+    }
+    if (card != null) {
+        clauses += "m.card_label=?"
+        args += card
+    }
+    if (range != null) {
+        clauses += "m.occurred>=? AND m.occurred<?"
+        args += range.bounds()
     }
     if (period != null) {
         clauses += "m.occurred>=? AND m.occurred<?"
@@ -91,7 +109,8 @@ internal fun Ledger.historyCursor(categoryId: Long?, kind: Kind?, period: Period
 // Match before paginating. Finish counting the last visible day even when it spans pages.
 // The day of the previous cursor already has its complete totals in the adapter.
 internal fun Ledger.readPage(categoryId: Long?, kind: Kind?, before: Entry?, limit: Int,
-                             query: String, period: Period?, subcategory: String?): HistoryPage {
+                             query: String, period: Period?, subcategory: String?,
+                             range: HistoryRange? = null, card: String? = null): HistoryPage {
     require(limit > 0)
     val match = HistoryMatch(query, subcategory)
     val entries = mutableListOf<Entry>()
@@ -101,7 +120,7 @@ internal fun Ledger.readPage(categoryId: Long?, kind: Kind?, before: Entry?, lim
     val batch = if (query.isBlank() && subcategory == null) limit + 1 else maxOf(limit + 1, 200)
     do {
         var count = 0
-        historyCursor(categoryId, kind, period, key, batch).use { row ->
+        historyCursor(categoryId, kind, period, key, batch, range = range, card = card).use { row ->
             while (row.moveToNext()) {
                 count++
                 val time = row.getString(2)

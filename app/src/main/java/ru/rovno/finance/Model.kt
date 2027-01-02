@@ -114,7 +114,9 @@ data class Preferences(val cards: List<Card>, val defaultId: Long, val requireWo
     val defaultCard: Card? get() = cards.find { it.id == defaultId }
 }
 
-data class HistoryPage(val entries: List<Entry>, val days: Map<LocalDate, Totals>)
+data class HistoryPage(val entries: List<Entry>, val days: Map<LocalDate, Totals>) {
+    internal var chart: HistoryChart? = null
+}
 
 fun Period.withActivity(active: List<YearMonth>): Period {
     if (active.isEmpty() || month in active) return this

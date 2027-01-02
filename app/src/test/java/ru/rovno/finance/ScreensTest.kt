@@ -3905,12 +3905,119 @@ class ScreensTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun historyChartPeriodsAndSelection() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val now=LocalDateTime.now().withHour(14).withMinute(10)
+        val day=now.toLocalDate()
+        Ledger(ctx).use { db ->
+            val cats=db.categories()
+            val shop=cats.first { it.name=="Продукты" }
+            val cafe=cats.first { it.name=="Кафе" }
+            val bus=cats.first { it.name=="Транспорт" }
+            val other=cats.first { it.name=="Покупки" }
+            listOf(shop to 7640,cafe to 5320,bus to 3280,other to 2180).forEachIndexed { index,(c,v) ->
+                db.saveEntry(Entry(0,c,v.toBigDecimal(),now.minusMinutes(index*25L),card="Банк  •• 0123"))
+            }
+            db.saveEntry(Entry(0,shop,21000.toBigDecimal(),now.minusMonths(1)))
+        }
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            val root=host.findViewById<View>(android.R.id.content)
+            await { root.find("Кафе")!=null }
+            root.click("История")
+            fun plot()=root.all().filterIsInstance<HistoryPlot>().firstOrNull()
+            await { plot()!=null }
+            root.click("Расходы")
+            await { plot()?.contentDescription?.startsWith("Расходы 18 420 ₽")==true }
+            ui.idleFor(Duration.ofMillis(350))
+            capture(root,"history-chart")
+            fun tapPlot(x:Float,y:Float) {
+                val v=plot()!!
+                val time=SystemClock.uptimeMillis()
+                for(a in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event=MotionEvent.obtain(time,time,a,v.width*x/360,v.height*y/238,0)
+                    v.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            tapPlot(263f,96f)
+            await { plot()?.contentDescription?.startsWith("Продукты 7 640 ₽")==true }
+            ui.idleFor(Duration.ofMillis(350))
+            capture(root,"history-chosen")
+            assertEquals(2,root.findViewById<ListView>(android.R.id.list).count)
+            tapPlot(263f,96f)
+            await { plot()?.contentDescription?.startsWith("Расходы")==true }
+            root.findViewById<ListView>(android.R.id.list).gesture(plot()!!,dx=115)
+            await { plot()?.contentDescription?.startsWith("Расходы 21 000 ₽")==true }
+            root.click("Следующий период")
+            await { plot()?.contentDescription?.startsWith("Расходы 18 420 ₽")==true }
+            root.click("Неделя")
+            await { root.find(host.historyFilter.window!!.title)!=null }
+            assertEquals(HistoryUnit.WEEK,host.historyFilter.window!!.unit)
+            root.click("Год")
+            await { root.find(day.year.toString())!=null }
+            val ring = plot()
+            root.click("Столбчатая диаграмма")
+            await { plot()!=null && plot()!==ring && root.find("Столбчатая диаграмма")?.isSelected==true }
+            ui.idleFor(Duration.ofMillis(350))
+            capture(root,"history-year")
+            capture(root,"history-year-small",320,720)
+            assertEquals("Янв Фев Мар Апр Май Июн Июл Авг Сен Окт Ноя Дек",
+                (0..11).joinToString(" ") { host.historyFilter.window!!.tick(it) })
+            tapPlot(16+(day.monthValue-.5f)*328/12,175f)
+            await { plot()?.contentDescription?.startsWith(months[day.monthValue-1]+" 18 420 ₽")==true }
+            root.click("Скрыть суммы")
+            await { plot()?.contentDescription?.contains(HIDDEN_AMOUNT)==true }
+            assertNull(root.find("7 640 ₽"))
+            root.click("Показать суммы")
+            await { plot()?.contentDescription?.contains("18 420 ₽")==true }
+            root.click("Сбросить выбор  ×")
+            await { root.find("Сбросить выбор  ×")==null }
+            root.click("Доходы")
+            await { root.find("Нет данных за период")!=null }
+            root.click("Расходы")
+            await { root.find("Нет данных за период")==null }
+            root.click("Открыть поиск")
+            val search = root.find("Поиск в истории") as EditText
+            search.setText("транспорт")
+            ui.idleFor(Duration.ofMillis(200))
+            await { plot()?.contentDescription?.startsWith("Расходы 3 280 ₽")==true }
+            assertTrue(search.hasFocus())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun historyChartCountsFullRangeAndFilters() {
+        val date=java.time.LocalDate.of(2026,1,1)
+        val week=HistoryWindow(date,HistoryUnit.WEEK)
+        assertEquals("2025-12-29",week.start.toString())
+        assertEquals("2026-01-05",week.end.toString())
+        Ledger(RuntimeEnvironment.getApplication()).use { db ->
+            val shop=db.categories().first { it.name=="Продукты" }
+            repeat(80) { db.saveEntry(Entry(0,shop,"1.25".toBigDecimal(),date.atTime(12,0).minusMinutes(it.toLong()),comment="Яблоки",card="А")) }
+            db.saveEntry(Entry(0,shop,200.toBigDecimal(),week.start.atStartOfDay(),comment="Яблоки",card="А"))
+            db.saveEntry(Entry(0,shop,300.toBigDecimal(),week.end.atStartOfDay(),comment="Яблоки",card="А"))
+            db.saveEntry(Entry(0,shop,500.toBigDecimal(),date.atTime(13,0),comment="Груши",card="А"))
+            db.saveEntry(Entry(0,shop,100.toBigDecimal(),date.atTime(14,0),comment="Яблоки",card="Б"))
+            val filter=HistoryFilter(window=week,card="А",query="ябл")
+            val page=filter.read(db)
+            assertEquals(60,page.entries.size)
+            assertEquals("300",page.chart!!.total.exact())
+            assertEquals(21,filter.read(db,page.entries.last()).entries.size)
+            assertEquals("100",filter.copy(bucket=3).read(db).days.getValue(date).expense.exact())
+            assertEquals(1,filter.copy(bucket=0).read(db).entries.size)
+        }
+    }
+
     private fun View.openHistoryCard() {
         if(find("История")==null) {
             click("Финансы")
             await { find("История")!=null }
         }
         click("История")
+        await { find("За всё время") != null }
+        click("За всё время")
+        await { find("Показать диаграмму") != null }
     }
     private fun View.click(text: String) {
         var v = checkNotNull(find(text)) { "No '$text'" }
@@ -5822,6 +5929,7 @@ class ScreensTest {
         await { root.find("Кафе") != null }
         root.openHistoryCard()
         await { root.find("Все") != null }
+        root.click("Открыть поиск")
         val query = root.find("Поиск в истории") as EditText
         query.requestFocus()
         query.setText("Долг Макс")
@@ -5908,6 +6016,7 @@ class ScreensTest {
         assertNull(root.find("В прошлом месяце"))
         assertEquals(2, root.findViewById<ListView>(android.R.id.list).adapter.count)
         capture(root, "store-history")
+        root.click("Открыть поиск")
         val query = root.find("Поиск в истории") as EditText
         query.setText("овощ")
         ui.idleFor(Duration.ofMillis(200))

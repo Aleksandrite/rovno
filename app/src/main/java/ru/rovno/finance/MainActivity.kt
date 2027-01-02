@@ -341,7 +341,8 @@ class MainActivity : Activity() {
         mapOpen = false
         period = at
         settingsSection = null
-        if (target == Page.HISTORY) return openHistory(HistoryFilter(category))
+        if (target == Page.HISTORY) return openHistory(HistoryFilter(category,
+            window = if (category == null) defaultHistoryWindow() else null))
         historyFilter = HistoryFilter()
         page = target
         refresh()
