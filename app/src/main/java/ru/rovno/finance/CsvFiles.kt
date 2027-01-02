@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.view.Gravity
-import android.view.View
 import java.io.IOException
 import java.io.InputStreamReader
 import java.time.LocalDate
@@ -13,13 +12,14 @@ import java.time.YearMonth
 private const val OPEN_CSV = 101
 private const val CREATE_CSV = 102
 
-fun MainActivity.csvPanel(): View = panel().apply {
-    pad(16, 16)
-    put(label("Операции в CSV", 19, ink, true))
-    put(label("Импорт из «Экономистера» и «Ровно». Экспорт всех операций с комментариями и товарами.", 14, muted), top = 7)
-    val actions = put(row(), top = 14)
-    actions.put(button("Импорт", true) { selectCsv(false) }, 0, wrap, 1f)
-    actions.put(button("Экспорт") { selectCsv(true) }, 0, wrap, 1f, left = 10)
+internal fun MainActivity.csvSettings(body: android.widget.LinearLayout) {
+    settingsHero(body, "Перенос данных", "Файл CSV", "Для работы с операциями в таблицах", "fin:bill")
+    val actions = settingPanel(body)
+    settingRow(actions, R.drawable.settings_download, "Импорт", "Из «Экономистера» и «Ровно»") { selectCsv(false) }
+    settingRow(actions, R.drawable.settings_upload, "Экспорт", "Все операции с комментариями и товарами") { selectCsv(true) }
+    settingsHint(body, "Файл CSV можно прочесть без ключа. Для полного восстановления данных используйте резервную копию.")
+    body.put(button("Резервные копии") { openSettings(SettingsSection.BACKUP) }, top = 14)
+    body.put(label("Данные хранятся на устройстве. Все суммы в рублях.", 14, muted), top = 12)
 }
 
 private fun MainActivity.selectCsv(export: Boolean) {
@@ -48,7 +48,14 @@ fun MainActivity.handleCsvFile(request: Int, uri: Uri) {
         CREATE_CSV -> query({
             val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
             stream.bufferedWriter(Charsets.UTF_8).use { exportCsv(it) }
-        }) { count -> message("CSV сохранён. Операций в файле — $count") }
+        }) { count ->
+            if (page == Page.SETTINGS && settingsSection == SettingsSection.CSV) {
+                val done = Sheet(this, "Экспорт CSV")
+                settingsHero(done.body, "Операции", "CSV сохранён", "Операций в файле — $count", "fin:bill")
+                done.financeAction("Готово") { done.close() }
+                done.show()
+            } else message("CSV сохранён. Операций в файле — $count")
+        }
     }
 }
 
@@ -56,26 +63,29 @@ private fun MainActivity.showImport(rows: List<Entry>, preview: ImportPreview) {
     val sheet = Sheet(this, "Импорт CSV")
     val body = sheet.body
     if (preview.additions.isEmpty()) {
-        sheet.text(if (rows.isEmpty()) "В файле нет операций." else "Все операции из файла уже есть в истории.")
+        settingsHero(body, "Операции", if (rows.isEmpty()) "Файл пуст" else "Нет новых операций",
+            if (rows.isEmpty()) "В файле нет операций." else "Все операции из файла уже есть в истории.", "fin:bill")
         sheet.action("Закрыть") { sheet.close() }
         sheet.show()
         return
     }
     val start = preview.additions.minOf { it.time }.toLocalDate()
     val end = preview.additions.maxOf { it.time }.toLocalDate()
-    sheet.text(if (start == end) start.format(dateFormat) else "${start.format(dateFormat)} — ${end.format(dateFormat)}")
+    val dates = if (start == end) start.format(dateFormat) else "${start.format(dateFormat)} — ${end.format(dateFormat)}"
+    settingsHero(body, "Изменение баланса", preview.totals.balance.signedRubles(), dates, "fin:rise")
+    var list = settingPanel(body)
     fun line(title: String, data: String, color: Int = ink) {
-        val row = body.put(row().apply { pad(0, 9) })
+        if (list.childCount > 0) list.divider().setBackgroundColor(FinanceStyle.border)
+        val row = list.put(row().apply { pad(0, 14) })
         row.put(label(title, 15, muted), wrap)
         row.put(figure(data, 16, color, Gravity.END), 0, wrap, 1f, left = 12)
     }
     line("Новые операции", preview.additions.size.toString())
     line("Новые категории", preview.newCategories.toString())
     line("Уже в истории", preview.skipped.toString())
-    body.divider(6)
+    list = settingPanel(body)
     line("Доходы", preview.totals.income.rubles(), green)
     line("Расходы", preview.totals.expense.rubles(), coral)
-    line("Изменение баланса", preview.totals.balance.signedRubles(), blue)
     sheet.text("Совпадения будут пропущены. Существующие записи останутся без изменений.")
     sheet.action("Импортировать") {
         sheet.commit({ importCsv(rows) }) { result ->

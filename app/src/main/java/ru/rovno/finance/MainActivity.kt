@@ -58,7 +58,22 @@ class MainActivity : Activity() {
     internal var scheduleHint=false
     internal var noticesOpen = false
     internal var noticeDrawer:NoticeDrawer?=null
-    internal var focusBackup = false
+    internal var settingsSection: SettingsSection? = null
+        private set
+
+    internal fun openSettings(section: SettingsSection? = null) {
+        noticesOpen = false
+        mapOpen = false
+        historyFilter = HistoryFilter()
+        settingsSection = section
+        page = Page.SETTINGS
+        refresh()
+    }
+
+    internal fun syncNavigation() {
+        navigation.visibility = if (access.blocking || (page == Page.SETTINGS && settingsSection != null))
+            View.GONE else View.VISIBLE
+    }
     private lateinit var ledger: Ledger
     internal val receipts = ReceiptFlow(this)
     internal var locationEditor: ExpenseLocation? = null
@@ -148,6 +163,9 @@ class MainActivity : Activity() {
         ledger = Ledger(applicationContext)
         if (savedInstanceState != null) {
             page = Page.entries[savedInstanceState.getInt("page")]
+            if (page == Page.SETTINGS) settingsSection = SettingsSection.entries.firstOrNull {
+                it.name == savedInstanceState.getString("settingsSection")
+            }
             mapOpen = savedInstanceState.getBoolean("map") && page == Page.STATS
             period = Period(YearMonth.parse(savedInstanceState.getString("period")), savedInstanceState.getBoolean("year"))
         }
@@ -200,14 +218,18 @@ class MainActivity : Activity() {
     public override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         access.afterUnlock {
-            if (!receipts.onResult(requestCode, resultCode, data) && resultCode == RESULT_OK)
-                data?.data?.let { if (!copyResult(requestCode,it)) handleCsvFile(requestCode, it) }
+            if (!receipts.onResult(requestCode, resultCode, data)) {
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) cancelFolderSelection(requestCode)
+                else if (!copyResult(requestCode, uri)) handleCsvFile(requestCode, uri)
+            }
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("page", page.ordinal)
+        outState.putString("settingsSection", settingsSection?.name)
         outState.putBoolean("map", mapOpen)
         outState.putString("period", period.month.toString())
         outState.putBoolean("year", period.yearMode)
@@ -319,6 +341,7 @@ class MainActivity : Activity() {
         noticesOpen = false
         mapOpen = false
         period = at
+        settingsSection = null
         if (target == Page.HISTORY) return openHistory(HistoryFilter(category))
         historyFilter = HistoryFilter()
         page = target
@@ -451,6 +474,7 @@ class MainActivity : Activity() {
         backgroundRoot.setBackgroundColor(base)
         window.navigationBarColor=base
         navigation.background=if(styled) shape(FinanceStyle.bar,22,FinanceStyle.border) else null
+        syncNavigation()
         navigation.removeAllViews()
         for (item in Page.entries) {
             if (item == Page.HISTORY) continue
@@ -481,6 +505,7 @@ class MainActivity : Activity() {
             access.blocking -> access.back()
             tileFocus!=null -> tileFocus?.dismiss()
             noticeDrawer?.showing==true -> noticeDrawer?.close()
+            page == Page.SETTINGS && settingsSection != null -> openSettings()
             page == Page.STATS && mapOpen -> go(Page.STATS)
             page == Page.HISTORY && historyFilter.query.isNotEmpty() -> openHistory(historyFilter.copy(query = ""))
             page == Page.HISTORY && (historyFilter.category != null || historyFilter.subcategory != null) -> go(previousPage)

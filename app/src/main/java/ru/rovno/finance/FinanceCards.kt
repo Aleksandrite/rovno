@@ -2,7 +2,6 @@ package ru.rovno.finance
 
 import android.content.Context
 import android.view.View
-import android.widget.LinearLayout
 
 internal enum class FinanceCard(val id:Long,val title:String,val kind:Kind?=null) {
     GUIDE(1,"Ориентир на сегодня"),
@@ -62,15 +61,36 @@ internal class FinanceCards(private val host:MainActivity) {
         sheet.show()
     }
 
-    fun settings(panel:LinearLayout) {
-        panel.divider(14)
-        panel.put(host.label("Карточки на экране «Финансы»",16,ink,true),top=14)
-        panel.put(host.label("Удерживайте заголовок карточки, чтобы переместить, переименовать или убрать её с экрана.",14,muted),top=6)
-        for(card in order.filter(::hidden)) {
-            panel.put(host.button("Восстановить «"+title(card)+"»") {
-                prefs.edit().remove("hidden."+card.name).apply()
-                host.refresh(true)
-            },top=8)
+    val hiddenCount get() = order.count(::hidden)
+
+    fun settings() = with(host) {
+        val sheet = Sheet(host, "Карточки «Финансов»")
+        sheet.text("Удерживайте заголовок карточки в «Финансах», чтобы переместить, переименовать или скрыть её.")
+        val shown = order.filterNot(::hidden)
+        if (shown.isNotEmpty()) {
+            sheet.caption("На экране")
+            val list = settingPanel(sheet.body)
+            for (card in shown) {
+                val res = when (card) {
+                    FinanceCard.GUIDE -> R.drawable.ic_stats
+                    FinanceCard.EXPENSE -> R.drawable.ic_out
+                    FinanceCard.INCOME -> R.drawable.ic_in
+                    FinanceCard.SCHEDULE -> R.drawable.ic_date
+                }
+                settingRow(list, res, title(card))
+            }
         }
+        if (hiddenCount == 0) sheet.financeAction("Готово") { sheet.close() }
+        else {
+            sheet.caption("Скрытые")
+            for (card in order.filter(::hidden)) {
+                sheet.body.put(button("Восстановить «${title(card)}»") {
+                    prefs.edit().remove("hidden."+card.name).apply()
+                    sheet.close()
+                    host.refresh(true)
+                }, top = 8)
+            }
+        }
+        sheet.show()
     }
 }

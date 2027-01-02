@@ -240,8 +240,7 @@ private fun MainActivity.noticeCards(items:List<Notice>) = column().apply {
                     if(item.rule!=null) {
                         scheduleEditor(item.rule)
                     } else if(d==null) {
-                        focusBackup=true
-                        go(Page.SETTINGS)
+                        openSettings(SettingsSection.BACKUP)
                     } else {
                         go(Page.DEBTS)
                         query({ debts().filterNot { it.closed }.groupDebts().find { d.first.id in it.ids } }) { current ->

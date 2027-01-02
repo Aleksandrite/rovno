@@ -12,24 +12,38 @@ private const val DIRECTORY = 6101
 private const val EXPORT = 6102
 private const val IMPORT = 6103
 private fun stamp(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(ms))
+internal fun MainActivity.backupSummary(): String {
+    val last = copies.getLong("last", 0)
+    return when {
+        copies.getBoolean("error", false) -> "Не удалось сохранить копию"
+        last == 0L -> "Копий пока нет"
+        else -> stamp(last) + if (autoCopies()) " · ежедневно" else ""
+    }
+}
+
 internal fun MainActivity.keyInput() = input("Ключ восстановления").apply {
     inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
     isSaveEnabled = false
     importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
 }
-private fun MainActivity.showRecovery(then: () -> Unit) {
+private fun MainActivity.showRecovery(cancel: () -> Unit = {}, then: () -> Unit) {
     if(!copies.contains("seed")) copies.edit().putString("seed",keyText(ByteArray(32).also { SecureRandom().nextBytes(it) })).commit()
-    val key = runCatching { keyText(copyKey()) }.getOrNull() ?: return message("Ключ устройства недоступен")
-    recoveryDialog(key) {
+    val key = runCatching { keyText(copyKey()) }.getOrNull()
+    if (key == null) {
+        cancel()
+        return message("Ключ устройства недоступен")
+    }
+    recoveryDialog(key, cancel) {
         copies.edit().putBoolean("ready",true).apply()
         then()
     }
 }
 
-internal fun MainActivity.recoveryDialog(key:String, then:()->Unit) {
+internal fun MainActivity.recoveryDialog(key:String, cancel: () -> Unit = {}, then:()->Unit) {
     val sheet = Sheet(this,"Ключ восстановления")
     sheet.secure()
-    sheet.text("Сохраните ключ отдельно от телефона и файла. Он открывает копии этого устройства и позволяет сбросить PIN. Никому его не передавайте.")
+    sheet.onClosing = cancel
+    settingsHint(sheet.body, "Сохраните ключ отдельно от телефона и файла. Он открывает копии этого устройства и позволяет сбросить PIN. Никому его не передавайте.")
     sheet.body.put(label(key,16,blue,true,Gravity.CENTER).apply {
         typeface = android.graphics.Typeface.MONOSPACE
         background = FinanceStyle.inputBox()
@@ -53,8 +67,9 @@ internal fun MainActivity.recoveryDialog(key:String, then:()->Unit) {
     },top=8)
     sheet.text("Введите эти символы с учётом регистра.")
     val check = sheet.body.put(keyInput().apply { hint = "6 символов" },top=8)
-    val confirm = sheet.action("Я сохранил ключ") {
-        if(check.text.toString().trim()!=key.takeLast(6)) return@action message("Проверьте последние 6 символов")
+    val confirm = sheet.financeAction("Я сохранил ключ") {
+        if(check.text.toString().trim()!=key.takeLast(6)) return@financeAction message("Проверьте последние 6 символов")
+        sheet.onClosing = null
         sheet.close()
         then()
     }
@@ -67,11 +82,25 @@ internal fun MainActivity.recoveryDialog(key:String, then:()->Unit) {
     sheet.show()
 }
 
+private object AutoCopySwitch
+
+internal fun MainActivity.cancelFolderSelection(code: Int) {
+    if (code == DIRECTORY) {
+        content.findViewWithTag<android.widget.Switch>(AutoCopySwitch)?.isChecked = autoCopies()
+    }
+}
+
 internal fun MainActivity.backupSettings(box: LinearLayout) {
     val last = copies.getLong("last",0)
     val auto = autoCopies()
-    box.put(label(if(last==0L) "Копий пока нет" else "Последняя копия · "+stamp(last),14,muted),top=8)
-    if(copies.getBoolean("error",false)) box.put(label("Не удалось сохранить копию. Проверьте доступ к папке.",14,coral),top=8)
+    val failed = copies.getBoolean("error", false)
+    settingsHero(box, "Последняя копия", if (last == 0L) "Копий пока нет" else stamp(last),
+        when {
+            failed -> "Ошибка сохранения"
+            last == 0L -> "Создайте первую копию данных"
+            else -> "Сохранена и проверена"
+        }, "fin:box")
+    if (failed) settingsHint(box, "Не удалось записать файл. Проверьте доступ к папке или выберите другую.", true)
     fun choose(code: Int) {
         val intent = when(code) {
             DIRECTORY -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -79,37 +108,47 @@ internal fun MainActivity.backupSettings(box: LinearLayout) {
             else -> Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Rovno-${System.currentTimeMillis()}.rovno")
         }
-        runCatching { startActivityForResult(intent,code) }.onFailure { message("Выбор файла недоступен") }
+        runCatching { startActivityForResult(intent,code) }.onFailure { cancelFolderSelection(code); message("Выбор файла недоступен") }
     }
     fun begin(code: Int) {
-        if(copies.getBoolean("ready",false)) choose(code) else showRecovery { choose(code) }
+        if(copies.getBoolean("ready",false)) choose(code) else showRecovery({ cancelFolderSelection(code) }) { choose(code) }
     }
-    box.put(financeSwitch("Автоматическое резервное сохранение",auto).apply {
-        setOnCheckedChangeListener { _, on ->
-            if(on==auto) return@setOnCheckedChangeListener
-            isChecked = auto
-            if(on) begin(DIRECTORY) else {
+    val options = settingPanel(box)
+    val folder = column().apply { visibility = if (auto) android.view.View.VISIBLE else android.view.View.GONE }
+    val control = settingSwitch(options, R.drawable.ic_time, "Автокопирование", auto,
+        "Ежедневно · 7 последних копий в выбранной папке.") { on ->
+        if (on != autoCopies()) {
+            if (on) {
+                begin(DIRECTORY)
+            } else {
                 scheduleCopies(false)
-                refresh(true)
+                folder.visibility = android.view.View.GONE
             }
         }
-    },top=8)
-    box.put(label("Ежедневно · 7 последних копий в выбранной папке. Для защиты от потери телефона храните копию и на другом устройстве.",14,muted))
-    box.put(button("Создать копию",true) { begin(EXPORT) },top=12)
-    box.put(button("Восстановить из файла") { choose(IMPORT) },top=8)
-    box.put(button("Ключ восстановления") { showRecovery {} },top=8)
-    if(auto) box.put(button("Изменить папку") { choose(DIRECTORY) },top=8)
+    }
+    control.tag = AutoCopySwitch
+    options.put(folder)
+    if (auto) {
+        settingRow(folder, R.drawable.settings_folder, "Изменить папку") { choose(DIRECTORY) }
+    }
+    box.put(button("Создать копию",true) { begin(EXPORT) },top=14)
+    val actions = settingPanel(box)
+    settingRow(actions, R.drawable.ic_history, "Восстановить из файла") { choose(IMPORT) }
+    settingRow(actions, R.drawable.settings_key, "Ключ восстановления") { showRecovery {} }
+    settingsHint(box, "Храните ещё одну копию на другом устройстве, а ключ — отдельно от телефона и файла.")
+
 }
 
 internal fun MainActivity.copyResult(code: Int, uri: Uri): Boolean {
     if(code !in DIRECTORY..IMPORT) return false
     if(code==IMPORT) {
         val prompt = Sheet(this,"Открыть копию")
+        prompt.secure()
         prompt.text("Введите ключ с устройства, на котором создан файл.")
         val input = prompt.body.put(keyInput(),top=10)
-        prompt.action("Проверить копию") {
+        prompt.financeAction("Проверить копию") {
             val key = runCatching { parseKey(input.text.toString()) }.getOrNull()
-                ?: return@action message("Проверьте ключ восстановления")
+                ?: return@financeAction message("Проверьте ключ восстановления")
             prompt.commit({
                 try {
                     val bytes = loadCopy(uri)
@@ -117,8 +156,9 @@ internal fun MainActivity.copyResult(code: Int, uri: Uri): Boolean {
                 } catch (_: Exception) { throw UserError("Неверный ключ или повреждённый файл") }
             }) { (bytes,info) ->
                 val dialog = Sheet(this,"Заменить данные?")
-                dialog.text("Копия от ${stamp(info.time)}\nОпераций — ${info.rows}\nБаланс — ${amountText(info.balance)}")
-                dialog.text("Все текущие записи будут заменены, включая изменения после этой даты. Сначала сохраните их отдельно. PIN этого телефона сохранится.")
+                settingsHero(dialog.body, "Копия от ${stamp(info.time)}", amountText(info.balance),
+                    "Баланс · операций — ${info.rows}", "fin:wallet")
+                settingsHint(dialog.body, "Все текущие записи будут заменены. Изменения после создания копии будут потеряны. Сохраните их отдельно. PIN этого телефона сохранится.", true)
                 dialog.action("Заменить данные",true) {
                     dialog.commit({
                         try { readCopy(bytes,key,this) }
@@ -143,6 +183,7 @@ internal fun MainActivity.copyResult(code: Int, uri: Uri): Boolean {
             if(copies.getString("tree",null)!=uri.toString()) copies.edit().putString("tree",uri.toString()).remove("files").apply()
             scheduleCopies(true)
         } catch (_: Exception) {
+            cancelFolderSelection(code)
             message("Выберите папку с постоянным доступом для записи")
             return true
         }

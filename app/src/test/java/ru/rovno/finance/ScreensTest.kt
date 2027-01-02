@@ -2477,11 +2477,13 @@ class ScreensTest {
             dialogRoot.click("Да, продолжить")
             await { card(FinanceCard.SCHEDULE)==null }
             assertNotNull(root.find("Покупки"))
-            root.click("Настройки")
-            await { root.find("Восстановить «Мои платежи»")!=null }
+            root.openSetting("Внешний вид")
+            root.click("Карточки «Финансов»")
+            assertNotNull(dialogRoot.find("Восстановить «Мои платежи»"))
             assertEquals("1f6cd.png" in root.context.assets.list("apple").orEmpty(),root.find("Apple")!=null)
-            root.click("Восстановить «Мои платежи»")
-            await { root.find("Восстановить «Мои платежи»")==null }
+            dialogRoot.click("Восстановить «Мои платежи»")
+            await { root.find("Скрыто · 0") != null }
+            root.closeSetting()
             root.click("Финансы")
             await { card(FinanceCard.SCHEDULE)!=null }
             assertNotNull(root.find("Мои платежи"))
@@ -2644,7 +2646,14 @@ class ScreensTest {
         val host=controller.get()
         val key=keyText(ByteArray(32){ it.toByte() })
         var done=false
-        host.recoveryDialog(key) { done=true }
+        var cancelled = false
+        host.recoveryDialog(key, { cancelled = true }) { done = true }
+        dialogRoot.click("Закрыть")
+        ui.idleFor(Duration.ofMillis(380))
+        assertTrue(cancelled)
+        assertFalse(done)
+        cancelled = false
+        host.recoveryDialog(key, { cancelled = true }) { done=true }
         val confirm=dialogRoot.find("Я сохранил ключ")!!
         assertFalse(confirm.isEnabled)
         assertNotNull(dialogRoot.find(key.takeLast(6)))
@@ -2657,6 +2666,7 @@ class ScreensTest {
         field.setText(key.takeLast(6))
         assertTrue(confirm.isEnabled)
         dialogRoot.click("Я сохранил ключ")
+        assertFalse(cancelled)
         assertTrue(done)
         controller.pause().stop().destroy()
     }
@@ -2690,13 +2700,14 @@ class ScreensTest {
         await { level()==Decoration.NONE }
         root.click("Показать суммы")
         await { level()==Decoration.DIAMONDS }
-        root.click("Настройки")
+        root.openSetting("Внешний вид")
         await { root.find("Визуализация накоплений")!=null }
         val toggle=root.find("Визуализация накоплений") as android.widget.Switch
         assertTrue(toggle.isChecked)
         toggle.performClick()
         assertFalse(toggle.isChecked)
         assertFalse(controller.get().showDecor)
+        root.closeSetting()
         root.click("Финансы")
         await { level()==Decoration.NONE }
         root.click("Цели")
@@ -3291,6 +3302,7 @@ class ScreensTest {
         root.click("Сохраните данные")
         await { root.find("Создать копию")!=null }
         capture(root,"backup")
+        root.closeSetting()
         root.click("Финансы")
         await { root.find("Уведомления")!=null }
         val strip=root.find("Уведомления")!!.parent as View
@@ -3328,14 +3340,11 @@ class ScreensTest {
         await { root.find("Покупки") != null }
         assertTrue(darkTheme)
         assertNull(root.find("История операций"))
-        root.click("Настройки")
+        root.openSetting("Внешний вид")
         await { root.find("Внешний вид")!=null }
         assertNull(root.find("Светлая"))
         assertNull(root.find("Тема приложения"))
-        val settingsScroll = root.all().filterIsInstance<ScrollView>().first()
-        settingsScroll.scrollTo(0, 360.dp)
-        val position = settingsScroll.scrollY
-        assertTrue(position > 0)
+        assertNotNull(root.find("Карточки «Финансов»"))
         assertTrue((root.find("Буквы подкатегорий") as android.widget.Switch).isChecked)
         val apple = root.find("Apple")
         assertEquals("1f6cd.png" in host.assets.list("apple").orEmpty(),apple!=null)
@@ -3348,6 +3357,7 @@ class ScreensTest {
             assertTrue(host.styledEmoji("🛒", 32f) is android.text.Spanned)
         }
         capture(root,"bank-theme")
+        root.closeSetting()
         root.click("Финансы")
         await { root.find("Покупки") != null }
         capture(root,"bank-home")
@@ -3389,7 +3399,7 @@ class ScreensTest {
         host.access.store = PinStore(prefs, { key }, { now })
         fun pin(digits: String) = digits.forEach { root.click(it.toString()) }
         await { root.find("Покупки") != null }
-        root.click("Настройки")
+        root.openSetting("Вход и безопасность")
         await { root.find("Установить PIN-код") != null }
         capture(root, "privacy-settings")
         root.click("Установить PIN-код")
@@ -3404,14 +3414,24 @@ class ScreensTest {
         pin("102039")
         pin("222333")
         pin("222333")
+        root.closeSetting()
+        root.click("Мои карты")
+        await { root.find("Добавить карту") != null }
         root.click("Добавить карту")
         val bank = dialogRoot.all().filterIsInstance<EditText>().first()
         bank.setText("Тест")
+        host.copies.edit().putBoolean("ready", true).apply()
         controller.pause().stop()
         assertTrue(host.access.blocking)
         assertFalse(bank.isShown)
         controller.restart().start().resume().visible()
         capture(root, "pin-entry")
+        root.click("Забыли PIN?")
+        assertNotNull(root.find("Забыли PIN-код?"))
+        capture(root, "prefs-recover")
+        host.onBackPressed()
+        assertTrue(host.access.blocking)
+        assertNotNull(root.find("Введите PIN-код"))
         repeat(5) { pin("102039") }
         assertEquals(30L, host.access.store.remaining)
         pin("222333")
@@ -3431,7 +3451,7 @@ class ScreensTest {
         assertTrue(activity.access.blocking)
         "222333".forEach { next.click(it.toString()) }
         await { next.find("Покупки") != null }
-        next.click("Настройки")
+        next.openSetting("Вход и безопасность")
         await { next.find("Отключить PIN-код") != null }
         next.click("Отключить PIN-код")
         "222333".forEach { next.click(it.toString()) }
@@ -3552,8 +3572,8 @@ class ScreensTest {
         val host = controller.get()
         val root = host.findViewById<View>(android.R.id.content)
         await { root.find("Покупки") != null }
-        root.click("Настройки")
-        val opt = "Использовать фотографии чеков для обучения"
+        root.openSetting("Распознавание чеков")
+        val opt = "Отправлять фото чеков"
         await { root.find(opt) != null }
         val photos = host.samples
         val image = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
@@ -3567,7 +3587,7 @@ class ScreensTest {
         assertFalse(photos.enabled)
         (root.find(opt) as android.widget.Switch).performClick()
         ui.idle()
-        dialogRoot.click("Разрешаю")
+        dialogRoot.click("Разрешить автоотправку")
         await { root.find("Посмотреть снимки") != null }
         val token = photos.token
         repeat(32) { photos.add(token,image) }
@@ -3841,6 +3861,59 @@ class ScreensTest {
     private fun View.find(text: String): View? = all().firstOrNull {
         (it is TextView && it.text.toString() == text) || it.contentDescription == text
     }
+    private fun View.openSetting(title: String) {
+        click("Настройки")
+        await { find("Вход и безопасность") != null }
+        click(title)
+        await { find("Назад") != null && find(title) != null }
+    }
+
+    private fun View.closeSetting() {
+        click("Назад")
+        await { find("Мои карты") != null && find("Вход и безопасность") != null }
+    }
+
+    @Test fun settingsRoutesAndBack() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val host = controller.get()
+            val root = host.findViewById<View>(android.R.id.content)
+            await { root.find("Кафе") != null }
+            root.click("Настройки")
+            await { root.find("Вход и безопасность") != null }
+            ui.idleFor(Duration.ofMillis(240))
+            capture(root, "prefs-home")
+            capture(root, "prefs-small", 320, 680)
+            for (section in SettingsSection.entries) {
+                root.click(section.title)
+                await { root.find("Назад") != null }
+                assertEquals(section, host.settingsSection)
+                capture(root, "prefs-" + section.name)
+                if (section == SettingsSection.BACKUP) {
+                    val toggle = root.find("Автокопирование") as android.widget.Switch
+                    // Robolectric has no AndroidKeyStore. A failed key lookup must undo the switch.
+                    toggle.performClick()
+                    assertFalse(toggle.isChecked)
+                    assertFalse(host.autoCopies())
+                    host.copies.edit().putBoolean("ready", true).apply()
+                    toggle.performClick()
+                    val folder = shadowOf(host).nextStartedActivityForResult
+                    assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE, folder.intent.action)
+                    host.onActivityResult(folder.requestCode, android.app.Activity.RESULT_CANCELED, null)
+                    assertFalse(toggle.isChecked)
+                    assertFalse(host.autoCopies())
+                }
+                if (section == SettingsSection.LOCATION) {
+                    root.click("2ГИС")
+                    assertEquals(MapApp.DGIS, host.mapApp)
+                }
+                host.onBackPressed()
+                await { root.find("Вход и безопасность") != null && root.find("Назад") == null }
+                assertNull(host.settingsSection)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     private fun View.openHistoryCard() {
         if(find("История")==null) {
             click("Финансы")
@@ -4353,15 +4426,16 @@ class ScreensTest {
         }
         assertEquals(1, baselines.distinct().size)
         capture(root, "t-card")
-        root.click("Настройки")
+        root.openSetting("Мои карты")
         await { root.find("Мои карты") != null }
         capture(root, "bank-list")
         root.click("Тинькофф  •• 1234")
         capture(dialogRoot, "bank-picker")
         dialogRoot.click("Сбербанк  •• 2575")
         await { host.preferences.defaultCard?.bank == "Сбербанк" }
+        root.closeSetting()
         root.click("Финансы")
-        await { panel()?.style == BalanceStyle.GRAPHITE }
+        await { root.find("Покупки") != null && panel()?.style == BalanceStyle.GRAPHITE }
         assertNotNull(root.find("•• 2575"))
         assertNotNull(root.find("160 694.71 ₽"))
         capture(root, "sber-card")
@@ -4702,12 +4776,13 @@ class ScreensTest {
         assertEquals(2, (dialogRoot.all().filterIsInstance<FinanceGlass>().single().parent as ViewGroup).childCount)
         capture(dialogRoot,"colored-expense-details")
         dialogRoot.click("Закрыть")
-        root.click("Настройки")
+        root.openSetting("Внешний вид")
         await { root.find("Буквы подкатегорий") != null }
         val toggle = root.find("Буквы подкатегорий") as android.widget.Switch
         toggle.performClick()
         assertFalse(toggle.isChecked)
         await { !host.preferences.storeIcons }
+        root.closeSetting()
         root.openHistoryCard()
         await { root.find("Пятёрочка") != null }
         assertNotNull(root.find("Значок «Корзина»"))
@@ -5117,13 +5192,14 @@ class ScreensTest {
         assertNotNull(root.find("0.10009 ₽"))
         root.openHistoryCard()
         await { root.find("Бонус") != null }
-        root.click("Настройки")
-        await { root.find("Мои карты") != null }
+        root.openSetting("Вход и безопасность")
+        await { root.find("Письменное подтверждение") != null }
         val toggle = root.find("Письменное подтверждение") as android.widget.Switch
         assertTrue(toggle.isChecked)
         toggle.performClick()
         assertFalse(toggle.isChecked)
         await { !host.preferences.requireWord }
+        root.closeSetting()
         root.click("Финансы")
         await { root.find("Покупки") != null }
         assertTrue((root.find("Покупки")!!.parent as View).performLongClick())
@@ -5339,7 +5415,7 @@ class ScreensTest {
         val host = controller.get()
         val root = host.findViewById<View>(android.R.id.content)
         await { root.find("Покупки") != null }
-        root.click("Настройки")
+        root.openSetting("Операции в CSV")
         await { root.find("Импорт") != null }
         val csv = """Дата,Тип,Категория,Сумма,Комментарий
             |01.01.2026 10:11,Доход,Бонус,10300.0123,
@@ -5370,7 +5446,7 @@ class ScreensTest {
         root.click("Май")
         await { root.find("Май 2026") != null }
         assertNotNull(root.find("−205 ₽"))
-        root.click("Настройки")
+        root.openSetting("Операции в CSV")
         await { root.find("Экспорт") != null }
         val output = java.io.ByteArrayOutputStream()
         val target = Uri.parse("content://example/output.csv")
@@ -5468,11 +5544,12 @@ class ScreensTest {
         val system = host.systemLocation()
         shadowOf(host.application).denyPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
         await { root.find("Кафе") != null }
-        root.click("Настройки")
+        root.openSetting("Местоположение")
         await { root.find("Геометки расходов") != null }
         capture(root, "location-settings")
         root.switchOff("Геометки расходов")
         await { !host.preferences.expenseLocations }
+        root.closeSetting()
         root.click("Финансы")
         await { root.find("Кафе") != null }
         root.click("Кафе")
@@ -5620,7 +5697,7 @@ class ScreensTest {
             val host = controller.get()
             val root = host.findViewById<View>(android.R.id.content)
             await { root.find("Покупки") != null }
-            root.click("Настройки")
+            root.openSetting("Вход и безопасность")
             await { root.find("Письменное подтверждение") != null }
             ui.idleFor(Duration.ofMillis(350))
             val toggle = root.find("Письменное подтверждение") as android.widget.Switch
@@ -5647,6 +5724,15 @@ class ScreensTest {
                 assertTrue(frames.toString(), frames.map { it.first }.distinct().size > 3)
                 assertTrue(frames.toString(), frames.map { it.second }.distinct().size > 3)
             }
+            toggle.performClick()
+            ui.idleFor(Duration.ofMillis(96))
+            val halfway = sample()
+            toggle.performClick()
+            val reversed = sample()
+            assertTrue(kotlin.math.abs(halfway.first - reversed.first) <= 1)
+            ui.idleFor(Duration.ofMillis(350))
+            assertEquals(frames.last(), sample())
+            assertFalse(host.preferences.requireWord)
             bitmap.recycle()
         } finally {
             org.robolectric.shadows.ShadowChoreographer.setPaused(false)
