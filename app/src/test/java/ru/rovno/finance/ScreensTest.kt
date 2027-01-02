@@ -4840,7 +4840,10 @@ class ScreensTest {
         val fields = form.all().filterIsInstance<EditText>().toList()
         fields[0].setText("Мария")
         fields[1].setText("2000")
-        form.click("Без срока")
+        capture(form, "new-lent", 320, 680)
+        form.click("Срок возврата")
+        dialogRoot.click("Без срока")
+        assertNotNull(form.find("Без срока"))
         form.click("Добавить долг")
         await { root.find("2 000 ₽")!=null }
         root.click("Долги")
@@ -5031,8 +5034,10 @@ class ScreensTest {
             dialogRoot.click("Готово")
             assertEquals("3 000", fields.last().value)
             dialogRoot.click("Редактировать подкатегории")
+            assertNotNull(dialogRoot.find("Пока нет подкатегорий"))
+            capture(dialogRoot, "subs-empty")
             for (name in listOf("Бассейн", "Зал")) {
-                dialogRoot.click("＋  Добавить подкатегорию")
+                dialogRoot.click("Добавить подкатегорию")
                 dialogRoot.all().filterIsInstance<EditText>().single().setText(name)
                 dialogRoot.click("Добавить")
             }
@@ -5155,7 +5160,7 @@ class ScreensTest {
         assertNotNull(dialogRoot.find("Значок «Подарок»"))
         dialogRoot.click("Редактировать подкатегории")
         for (name in listOf("Конкурс","Работа")) {
-            dialogRoot.click("＋  Добавить подкатегорию")
+            dialogRoot.click("Добавить подкатегорию")
             dialogRoot.all().filterIsInstance<EditText>().single().setText(name)
             dialogRoot.click("Добавить")
         }

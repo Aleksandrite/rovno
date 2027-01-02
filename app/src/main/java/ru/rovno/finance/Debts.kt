@@ -181,19 +181,18 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
         else -> "Дал в долг"
     }
     val editing = original != null
-    val sheet = Sheet(this, title, finance = editing || sectionStyle)
+    val loanForm = editing || !repayment
+    val borrowed = debt?.borrowed ?: (kind == Kind.INCOME)
+    val sheet = Sheet(this, title, finance = loanForm || sectionStyle)
     val body = sheet.body
-    val person = if (editing) {
-        debtContact(body, requireNotNull(debt), repayment)
-    } else if (!repayment) {
-        sheet.caption(if (kind == Kind.INCOME) "У кого взял" else "Кому дал")
-        body.put(input("Имя человека",limit=80),top=6)
+    val person = if (loanForm) {
+        debtContact(body, debt, borrowed, repayment)
     } else {
         sheet.text("${debt!!.person} · остаток ${debt.remaining.rubles()}")
         null
     }
-    val amount = if (original != null) {
-        debtEditAmount(body, requireNotNull(debt), original, repayment)
+    val amount = if (loanForm) {
+        debtAmount(body, debt, original, borrowed, repayment)
     } else {
         sheet.caption("Сумма, ₽")
         moneyInput(body, "Сумма", debt?.remaining?.exact().orEmpty(), size = 23).amount.apply {
@@ -221,7 +220,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
     var due: LocalDate? = if (debt != null) debt.due else at.toLocalDate().plusMonths(1)
     var autoDue = debt == null && !repayment
     lateinit var dueLabel: TextView
-    val group = if (editing) entryGroup(body, 14) else null
+    val group = if (loanForm) entryGroup(body, 14) else null
     fun field(title: String, icon: Int, value: String, onClick: () -> Unit): TextView {
         if (group != null) return entryPicker(group, icon, title, value, onClick)
         sheet.caption(title)
@@ -230,10 +229,10 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
         return picker.second
     }
     fun caption() = due?.format(if (editing) debtDay else dateFormat) ?: "Без срока"
-    fun stamp() = (if (editing) at.format(debtDay) else at.toLocalDate().label()) + " · " + at.format(clockFormat)
+    fun stamp() = (if (loanForm) at.format(debtDay) else at.toLocalDate().label()) + " · " + at.format(clockFormat)
     lateinit var timeLabel: TextView
-    timeLabel = field(if (editing) "Дата и время" else "Дата и время операции",
-        if (editing) R.drawable.ic_time else R.drawable.ic_date, stamp()) {
+    timeLabel = field(if (loanForm) "Дата и время" else "Дата и время операции",
+        if (loanForm) R.drawable.ic_time else R.drawable.ic_date, stamp()) {
         operationTime(at) { chosen ->
             at = chosen
             timeLabel.text = stamp()
@@ -250,20 +249,11 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
             dueLabel.text = caption()
         }
         fun pickDue() {
-            dueDate(due ?: at.toLocalDate().plusMonths(1), if (editing && due != null) ({ setDue(null) }) else null) {
+            dueDate(due ?: at.toLocalDate().plusMonths(1), if (due != null) ({ setDue(null) }) else null) {
                 setDue(it)
             }
         }
-        if (group != null) {
-            dueLabel = entryPicker(group, R.drawable.ic_date, "Срок возврата", caption(), ::pickDue)
-        } else {
-            sheet.caption("Срок возврата")
-            val deadline = body.put(row(), top = 6)
-            val duePicker = picker(caption(), R.drawable.ic_date, ::pickDue)
-            dueLabel = duePicker.second
-            deadline.put(duePicker.first, 0, wrap, 1f)
-            deadline.put(roundButton(R.drawable.ic_close,"Без срока",{ setDue(null) },muted),40.dp,40.dp,left=10)
-        }
+        dueLabel = field("Срок возврата", R.drawable.ic_date, caption(), ::pickDue)
     }
     lateinit var cardLabel: TextView
     cardLabel = field("Карта", R.drawable.ic_card, card.ifEmpty { "Без карты" }) {
@@ -272,7 +262,7 @@ internal fun MainActivity.debtEditor(kind: Kind, debt: Debt? = null, original: E
             cardLabel.text = card.ifEmpty { "Без карты" }
         }
     }
-    val comment = if (original != null) entryComment(body, original.comment) else {
+    val comment = if (loanForm) entryComment(body, original?.comment.orEmpty()) else {
         sheet.caption("Комментарий")
         body.put(input("Необязательно", lines=3),top=6)
     }
